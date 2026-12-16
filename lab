@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export LAB_HSM=0
+export LAB_HSM_SHARED=0
 if [[ ${1:-} == --kryoptic ]]; then
   shift
   umask 077
@@ -16,9 +17,30 @@ if [[ ${1:-} == --kryoptic ]]; then
   python3 scripts/render.py
   cd .build/kryoptic
   exec bash lab --rendered "$@"
+elif [[ ${1:-} == --nethsm ]]; then
+  shift
+  umask 077
+  mkdir -p .state-nethsm .build
+  if [[ ${1:-} == up || ${1:-} == build ]]; then
+    ./lab build
+    if ! podman image exists localhost/kipuka-lab:kryoptic-11.9.1; then
+      podman build -t localhost/kipuka-lab:kryoptic-11.9.1 -f Containerfile.kryoptic .
+    fi
+    if ! podman image exists localhost/kipuka-lab:nethsm-11.9.1; then
+      podman build -t localhost/kipuka-lab:nethsm-11.9.1 -f Containerfile.nethsm .
+    fi
+  fi
+  python3 scripts/render.py nethsm
+  if [[ ${1:-} == build ]]; then exit 0; fi
+  cd .build/nethsm
+  exec bash lab --rendered-nethsm "$@"
 elif [[ ${1:-} == --rendered ]]; then
   shift
   export LAB_HSM=1
+  source scripts/kryoptic.sh
+elif [[ ${1:-} == --rendered-nethsm ]]; then
+  shift
+  export LAB_HSM=1 LAB_HSM_SHARED=1
   source scripts/kryoptic.sh
 fi
 source scripts/lib.sh
