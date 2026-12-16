@@ -5,7 +5,7 @@ python3 /opt/scripts/vault.py verify "$1"
 LAB_PIN=$(cat /run/token/pin)
 export LAB_PIN
 list() {
-  pkcs11-tool --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so --token-label "LAB-$1" \
+  pkcs11-tool --module "${LAB_PKCS11_MODULE:-/usr/lib64/pkcs11/libkryoptic_pkcs11.so}" --token-label "LAB-$1" \
     --login --pin env:LAB_PIN --list-objects --type "$2"
 }
 case "$1" in

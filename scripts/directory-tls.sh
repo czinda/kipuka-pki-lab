@@ -19,7 +19,7 @@ if [[ ${LAB_HSM:-0} == 1 ]]; then
     openssl x509 -outform DER -out "$temp/cert.der"
   LAB_PIN=$(cat /run/token/pin)
   export LAB_PIN
-  module=/usr/lib64/pkcs11/libkryoptic_pkcs11.so
+  module=${LAB_PKCS11_MODULE:-/usr/lib64/pkcs11/libkryoptic_pkcs11.so}
   pkcs11-tool --module "$module" --token-label LAB-ds --login --pin env:LAB_PIN \
     --write-object "$temp/key.der" --type privkey --id 01 --label Server-Cert \
     --private --sensitive --usage-sign --usage-decrypt >/dev/null

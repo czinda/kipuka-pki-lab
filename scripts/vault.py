@@ -18,7 +18,8 @@ files = {
 
 def token(operation, nonce, data):
     return subprocess.run([
-        "pkcs11-tool", "--module", "/usr/lib64/pkcs11/libkryoptic_pkcs11.so",
+        "pkcs11-tool", "--module",
+        os.environ.get("LAB_PKCS11_MODULE", "/usr/lib64/pkcs11/libkryoptic_pkcs11.so"),
         "--token-label", "LAB-" + role, "--login", "--pin", "env:LAB_PIN",
         "--id", "fef0", "--" + operation, "-m", "AES-GCM",
         "--iv", nonce.hex(), "--tag-bits-len", "128",
