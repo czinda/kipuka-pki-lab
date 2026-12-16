@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+if [[ ${LAB_HSM:-0} == 1 && -e /var/lib/.configured ]]; then
+  echo "Waiting for token unlock"
+  until [[ -e /run/token/unlocked ]]; do sleep 1; done
+fi
+if [[ ! -e /var/lib/.configured ]]; then
+  install -d -m 700 /run/lab
+  echo "Preparing $1"
+  until [[ -e /var/lib/.configured ]]; do sleep 1; done
+fi
+case "$1" in
+  ds)
+    install -d -m 770 -o dirsrv -g dirsrv /run/dirsrv /run/lock/dirsrv/slapd-lab
+    echo "Starting 389 DS instance lab on ds.kipuka.localhost:636"
+    exec /usr/sbin/ns-slapd -D /etc/dirsrv/slapd-lab -i /run/dirsrv/slapd-lab.pid -d 0
+    ;;
+  ca|kra)
+    echo "Starting Dogtag $1"
+    exec pki-server run pki-tomcat
+    ;;
+  est|ocsp)
+    install -d -m 700 /run/lab
+    echo "Waiting for lab credentials in tmpfs"
+    until [[ -e /run/lab/.ready ]]; do sleep 1; done
+    cd /run/lab
+    chown -R nobody:nobody /run/lab
+    if [[ ${LAB_HSM:-0} == 1 ]]; then
+      LAB_PIN=$(cat /run/token/pin)
+      export LAB_PIN
+    fi
+    if [[ $1 == est ]]; then
+      install -d -o nobody -g nobody /var/lib/kipuka
+      exec setpriv --reuid=nobody --regid=nobody --clear-groups kipuka -c /etc/kipuka.toml
+    fi
+    HOIKE_LDAP_PASSWORD=$(cat reader.pw)
+    export HOIKE_LDAP_PASSWORD
+    install -d -o nobody -g nobody /var/lib/hoike /var/lib/hoike/bundles
+    if [[ ! -e /var/lib/hoike/state/state.json ]]; then
+      setpriv --reuid=nobody --regid=nobody --clear-groups hoike init-state --config hoike.toml
+    fi
+    exec setpriv --reuid=nobody --regid=nobody --clear-groups hoike serve --config hoike.toml
+    ;;
+  *) exit 64 ;;
+esac

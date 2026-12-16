@@ -1,0 +1,4 @@
+FROM localhost/kipuka-lab:fedora45-11.9.1
+RUN dnf -y --setopt=install_weak_deps=False install kryoptic opensc && dnf clean all
+ENV KRYOPTIC_CONF=/etc/kryoptic-lab.conf
+RUN printf '%s\n' '[[slots]]' 'slot = 1' 'dbtype = "sqlite"' 'dbargs = "/var/lib/token/token.sql"' >/etc/kryoptic-lab.conf

@@ -1,0 +1,41 @@
+[server]
+mode = "combined"
+listen = "0.0.0.0:2560"
+max_request = 8192
+[storage]
+bundle_dir = "/var/lib/hoike/bundles"
+state_db = "/var/lib/hoike/state"
+seal_signer_pins = ["/run/lab/seal.pem"]
+[[ca]]
+label = "dogtag"
+bundle_file = "/var/lib/hoike/bundles/dogtag.ahu"
+nonce_policy = "live"
+completeness = "authoritative-complete"
+batch_interval = 10
+validity_secs = 300
+jitter_secs = 0
+certid_compat = "dual"
+responder_cert = "/run/lab/responder.pem"
+seal_key = "/run/lab/seal.key"
+seal_cert = "/run/lab/seal.pem"
+issuer_name_der_b64 = "{issuer_name}"
+issuer_key_bytes_b64 = "{issuer_key}"
+[ca.signing_key]
+type = "file"
+path = "/run/lab/responder.key"
+[ca.source]
+type = "dogtag-sync"
+ldap_url = "ldaps://ds.kipuka.localhost:636"
+base_dn = "ou=certificateRepository,ou=ca,o=pki-tomcat-CA"
+bind_dn = "cn=hoike,o=pki-tomcat-CA"
+bind_password_env = "HOIKE_LDAP_PASSWORD"
+tls = "ldaps"
+ca_cert = "/run/lab/ca.pem"
+feed = "fullpoll"
+filter = "(certStatus=*)"
+mirror_backend = "sqlite"
+[gossip]
+enabled = false
+bind = "127.0.0.1:7946"
+seeds = []
+node_name = "hoike"

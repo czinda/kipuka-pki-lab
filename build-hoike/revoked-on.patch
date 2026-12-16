@@ -1,0 +1,45 @@
+--- a/crates/hoike-sign/src/dogtag_sync.rs
++++ b/crates/hoike-sign/src/dogtag_sync.rs
+@@ -1955,9 +1955,8 @@
+             // GeneralizedTime ("20261030173328Z"); tolerate a bare epoch
+             // integer as well.
+             let time = attr("revokedOn")
+-                .and_then(|s| s.parse::<u64>().ok().or_else(|| parse_generalized_time(s)))
+-                .ok_or_else(|| SignError::Config("missing or invalid revocation time".into()))?
+-                / 1000;
++                .and_then(parse_generalized_time)
++                .ok_or_else(|| SignError::Config("missing or invalid revocation time".into()))?;
+             let reason = attr("revReason")
+                 .map(|s| {
+                     s.parse::<u32>()
+@@ -2188,6 +2187,30 @@
+         assert_eq!(parse_generalized_time("not-a-time"), None);
+         assert_eq!(parse_generalized_time("20011301000000Z"), None); // month 13
+         assert_eq!(parse_generalized_time("2001090901"), None); // too short
++    }
++
++    #[test]
++    fn revoked_on_is_normalized_to_unix_seconds() {
++        let mut entry = SearchEntry {
++            dn: "cn=42".into(),
++            attrs: [
++                ("cn".into(), vec!["42".into()]),
++                ("certStatus".into(), vec!["REVOKED".into()]),
++            ]
++            .into(),
++            bin_attrs: Default::default(),
++        };
++        for value in ["20010909014640Z", "20010909014640", "1000000000000"] {
++            entry.attrs.insert("revokedOn".into(), vec![value.into()]);
++            assert_eq!(
++                parse_cert_entry(&entry).unwrap().unwrap().revoked,
++                Some((1_000_000_000, None))
++            );
++        }
++        entry
++            .attrs
++            .insert("revokedOn".into(), vec!["invalid".into()]);
++        assert!(parse_cert_entry(&entry).is_err());
+     }
+ 
+     #[test]

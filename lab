@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export LAB_HSM=0
+if [[ ${1:-} == --kryoptic ]]; then
+  shift
+  umask 077
+  mkdir -p .state-hsm .build
+  if [[ ${1:-} == up || ${1:-} == build ]]; then
+    ./lab build
+    if ! podman image exists localhost/kipuka-lab:kryoptic-11.9.1; then
+      podman build -t localhost/kipuka-lab:kryoptic-11.9.1 -f Containerfile.kryoptic .
+    fi
+    if [[ $1 == build ]]; then exit 0; fi
+  fi
+  python3 scripts/render.py
+  cd .build/kryoptic
+  exec bash lab --rendered "$@"
+elif [[ ${1:-} == --rendered ]]; then
+  shift
+  export LAB_HSM=1
+  source scripts/kryoptic.sh
+fi
+source scripts/lib.sh
+mkdir -p .state .build
+build() {
+  if ! podman image exists localhost/kipuka-lab:fedora45-11.9.1; then
+    podman build -t localhost/kipuka-lab:fedora45-11.9.1 -f Containerfile .
+  fi
+  [[ -x .build/kipuka ]] || bash build-kipuka/build.sh
+  [[ -x .build/hoike ]] || bash build-hoike/build.sh "$PWD/.build/hoike"
+}
+provision() {
+  : "${AGE_RECIPIENT:?Export your age public recipient before first deployment}"
+  if [[ -e .state/material.age ]] || podman pod exists kipuka-stack || podman volume ls --format '{{.Name}}' | grep '^stack-\(ca\|kra\|ds\|ocsp\|est\)-' >/dev/null; then
+    echo "Existing lab assets detected. Use ./lab status or ./lab start." >&2
+    exit 1
+  fi
+  printf "%s" recipient-check | age -r "$AGE_RECIPIENT" >/dev/null
+  build
+  bash scripts/create.sh
+  if [[ $LAB_HSM == 1 ]]; then new_tokens; fi
+  bash scripts/provision-ca.sh
+  if [[ $LAB_HSM == 0 ]]; then seal ds.pw admin.pw reader.pw client.pw; fi
+  bash scripts/provision-kra.sh
+  health kra
+  podman cp .build/kipuka lab-est:/usr/local/bin/kipuka
+  podman cp .build/hoike lab-ocsp:/usr/local/bin/hoike
+  podman cp config/kipuka.toml lab-est:/etc/kipuka.toml
+  podman cp test-keygen.py lab-est:/opt/
+  podman cp config/hoike.toml lab-ca:/run/hoike.toml
+  for role in est ocsp ds; do podman cp .state/ca.pem "lab-$role:/opt/lab-ca.pem"; done
+  podman exec lab-ca bash /opt/scripts/material.sh
+  if [[ $LAB_HSM == 0 ]]; then seal ca.pem agent.pem agent.key server.pem server.key responder.pem responder.key reader.pw seal.pem seal.key hoike.toml ds.pw admin.pw client.pw nss.pw; fi
+  send_files ds ca.pem ds.pw client.pw ds.p12
+  (source scripts/finalize.sh)
+}
+status() {
+  for role in ds ca kra ocsp est; do
+    podman healthcheck run "lab-$role" >/dev/null
+    podman inspect --format '{{.Name}}  {{.Config.Hostname}}  {{.State.Health.Status}}' "lab-$role"
+  done
+  for target in pki.kipuka.localhost:18443/ca/admin/ca/getStatus kra.kipuka.localhost:19443/kra/admin/kra/getStatus est.kipuka.localhost:9443/.well-known/est/cacerts; do
+    curl --noproxy '*' --cacert .state/ca.pem --max-time 10 -fsS -o /dev/null -w "HTTPS %{http_code} $target\n" "https://$target"
+  done
+}
+start() {
+  if podman exec lab-est test -e /run/lab/.ready 2>/dev/null && podman exec lab-ocsp test -e /run/lab/.ready 2>/dev/null; then
+    status
+    return
+  fi
+  if [[ $LAB_HSM == 1 ]]; then start_tokens "$@"; return; fi
+  [[ -s .state/material.age && -s .state/ca.pem ]] || { echo "Missing lab state. Check the bootstrap logs." >&2; exit 1; }
+  for role in ds ca kra; do
+    podman start "lab-$role"
+    health "$role"
+  done
+  if [[ "${1:-}" == --identity-stdin ]]; then
+    age -d -i - .state/material.age
+  else
+    op read "${AGE_OP_REF:-op://Private/age-private-key/notesPlain}" | age -d -i - .state/material.age
+  fi | podman exec -i lab-ca bash -ec 'mkdir -p -m700 /run/lab; tar xf - -C /run/lab'
+  podman start lab-ocsp lab-est
+  apps
+}
+case "${1:-status}" in
+  build) build ;;
+  up) if podman pod exists kipuka-stack; then start; else provision; fi ;;
+  start) start "${2:-}" ;;
+  stop) podman stop -t 20 lab-est lab-ocsp lab-kra lab-ca; podman stop -t 20 lab-ds ;;
+  status) status ;;
+  keygen) bash scripts/keygen.sh ;;
+  revocation) podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
+  tokens)
+    [[ $LAB_HSM == 1 ]] || { echo "Use ./lab --kryoptic tokens" >&2; exit 64; }
+    for role in ds ca kra est ocsp; do
+      podman exec -i "lab-$role" bash -s -- "$role" <scripts/check-token.sh
+    done ;;
+  test) status; bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
+  logs) case "${2:-}" in ds|ca|kra|est|ocsp) podman logs --tail 80 "lab-$2" ;; *) exit 64 ;; esac ;;
+  *) echo "Usage: ./lab [--kryoptic] {build|up|start|stop|status|keygen|revocation|test|tokens|logs ROLE}" >&2; exit 64 ;;
+esac

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LDAPTLS_CACERT=/opt/lab-ca.pem
+https() { curl --noproxy '*' -fsS --max-time 4 --cacert "$LDAPTLS_CACERT" "$1"; }
+case "$1" in
+ ds) ldapsearch -LLL -x -H ldaps://ds.kipuka.localhost:636 -s base -b '' namingContexts | grep >/dev/null 'o=pki-tomcat-KRA' ;;
+ ca) https https://pki.kipuka.localhost:18443/ca/admin/ca/getStatus | grep -i running >/dev/null ;;
+ kra) https https://kra.kipuka.localhost:19443/kra/admin/kra/getStatus | grep -i running >/dev/null ;;
+ est) https https://est.kipuka.localhost:9443/.well-known/est/cacerts | openssl base64 -d | openssl pkcs7 -inform DER -print_certs -noout | grep >/dev/null 'Kipuka Fedora Lab CA' ;;
+ ocsp)
+    openssl ocsp -issuer "$LDAPTLS_CACERT" -cert /run/lab/responder.pem -url http://ocsp.kipuka.localhost:2560/ocsp -CAfile "$LDAPTLS_CACERT" -timeout 5 -no_nonce | grep >/dev/null ': good'
+    ;;
+ *) exit 64 ;;
+esac

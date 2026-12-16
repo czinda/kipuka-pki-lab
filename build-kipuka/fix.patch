@@ -1,0 +1,103 @@
+--- a/crates/kipuka-dogtag/src/enroll.rs
++++ b/crates/kipuka-dogtag/src/enroll.rs
+@@ -513,7 +513,7 @@
+                 });
+             }
+ 
+-            let form_body = build_approval_form(&review_xml, &request_id);
++            let form_body = build_approval_form(&review_xml, &request_id)?;
+             tracing::info!(
+                 form_len = form_body.len(),
+                 "SSKG: posting approval to profileProcess"
+@@ -530,10 +530,9 @@
+             let resp_status = approve_resp.status();
+             let p12_bytes = crate::bounded_bytes(approve_resp).await?;
+ 
+-            if !resp_status.is_success() || p12_bytes.len() < 100 {
+-                let preview = String::from_utf8_lossy(&p12_bytes[..p12_bytes.len().min(300)]);
++            if !resp_status.is_success() || p12_bytes.len() < 100 || p12_bytes.first() != Some(&0x30) {
+                 return Err(DogtagError::EnrollmentRejected {
+-                    reason: format!("SSKG approval failed (HTTP {resp_status}): {preview}"),
++                    reason: format!("SSKG approval did not return a DER PKCS#12 (HTTP {resp_status})"),
+                 });
+             }
+ 
+@@ -695,7 +694,21 @@
+ /// Extracts `<defId>/<defVal>` pairs (policy defaults) and
+ /// `<inputId>/<inputVal>` pairs (enrollment inputs) from the review
+ /// XML, then appends the approval operation fields.
+-fn build_approval_form(xml: &str, request_id: &str) -> String {
++fn build_approval_form(xml: &str, request_id: &str) -> DogtagResult<String> {
++    // Dogtag requires the review nonce on the subsequent approval in the same
++    // authenticated session. Reject missing, duplicate or malformed values.
++    let nonce = xml
++        .split_once("<nonce>")
++        .and_then(|(_, tail)| tail.split_once("</nonce>"))
++        .filter(|(_, tail)| !tail.contains("<nonce>"))
++        .map(|(value, _)| value.trim())
++        .filter(|value| {
++            let digits = value.strip_prefix('-').unwrap_or(value);
++            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
++                && value.parse::<i64>().is_ok()
++        })
++        .ok_or_else(|| DogtagError::ParseError("Missing or invalid Dogtag review nonce".into()))?;
++
+     let mut pairs: Vec<(String, String)> = Vec::new();
+ 
+     // Extract defId/defVal pairs
+@@ -732,16 +745,17 @@
+         }
+     }
+ 
++    pairs.push(("nonce".into(), nonce.to_owned()));
+     pairs.push(("requestId".into(), request_id.to_owned()));
+     pairs.push(("op".into(), "approve".into()));
+     pairs.push(("submit".into(), "submit".into()));
+     pairs.push(("xml".into(), "true".into()));
+ 
+-    pairs
++    Ok(pairs
+         .iter()
+         .map(|(k, v)| format!("{}={}", urlencoded(k), urlencoded(v)))
+         .collect::<Vec<_>>()
+-        .join("&")
++        .join("&"))
+ }
+ 
+ fn urlencoded(s: &str) -> String {
+@@ -761,3 +775,23 @@
+     }
+     out
+ }
++
++#[cfg(test)]
++mod approval_nonce_tests {
++    use super::build_approval_form;
++
++    #[test]
++    fn review_nonce_is_forwarded() {
++        let form = build_approval_form("<review><nonce>-123</nonce></review>", "42").unwrap();
++        assert!(form.split('&').any(|field| field == "nonce=-123"));
++        assert!(form.split('&').any(|field| field == "requestId=42"));
++    }
++
++    #[test]
++    fn invalid_review_nonce_is_rejected() {
++        for xml in ["", "<nonce></nonce>", "<nonce>abc</nonce>",
++            "<nonce>1</nonce><nonce>2</nonce>", "<nonce>1", "<nonce>99999999999999999999999</nonce>"] {
++            assert!(build_approval_form(xml, "42").is_err());
++        }
++    }
++}
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -652,7 +652,8 @@
+ /// Spawn background tasks for CRL refresh, audit rotation, and OTP cleanup.
+ fn spawn_background_tasks(state: AppState) {
+     // ── CRL refresh ──────────────────────────────────────────────────────
+-    {
++    // A remote Dogtag CA owns its signing key and publishes its own CRLs.
++    if state.config.dogtag.is_none() {
+         let crl_interval_secs = state.config.crl_refresh_interval_secs;
+         let state = state.clone();
+         tokio::spawn(async move {

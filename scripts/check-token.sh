@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $LAB_HSM == 1 && -s /run/token/pin && -s /var/lib/token/token.sql ]]
+python3 /opt/scripts/vault.py verify "$1"
+LAB_PIN=$(cat /run/token/pin)
+export LAB_PIN
+list() {
+  pkcs11-tool --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so --token-label "LAB-$1" \
+    --login --pin env:LAB_PIN --list-objects --type "$2"
+}
+case "$1" in
+  ca|kra)
+    expected=5
+    grep -q ' /etc/pki tmpfs ' /proc/mounts
+    grep -q ' /root tmpfs ' /proc/mounts
+    grep -q '^internaldb.ldapconn.secureConn=true' "/etc/pki/pki-tomcat/$1/CS.cfg"
+    ;;
+  ds)
+    expected=1
+    grep -q ' /etc/dirsrv tmpfs ' /proc/mounts
+    grep -iq '^nsSSLToken: LAB-ds' /etc/dirsrv/slapd-lab/dse.ldif
+    [[ ! -e /run/lab/ds.p12 ]]
+    ;;
+  est)
+    expected=1
+    grep -q 'key_file = "pkcs11:token=LAB-est;' /etc/kipuka.toml
+    [[ ! -e /run/lab/server.key ]]
+    ;;
+  ocsp)
+    expected=1
+    grep -q '^type = "pkcs11"' /run/lab/hoike.toml
+    [[ ! -e /run/lab/responder.key ]]
+    ;;
+  *) exit 64 ;;
+esac
+grep -q ' /run tmpfs ' /proc/mounts
+keys=$(list "$1" privkey)
+count=$(grep -c 'Private Key Object' <<<"$keys")
+[[ $count -ge $expected ]]
+if grep -E 'Access:.*( |, )extractable(,|$)' <<<"$keys" | grep -v 'never extractable'; then exit 1; fi
+list "$1" secrkey | grep 'never extractable' >/dev/null
+echo "LAB-$1 verified $count private keys and authenticated snapshot"

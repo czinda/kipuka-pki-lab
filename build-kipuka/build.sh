@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+commit=1ea215340ece3d8c31836519cae3d286ffa1aa53
+repo="${KIPUKA_REPO:-$here/../../kipuka}"
+out="${KIPUKA_OUTPUT:-$here/../.build/kipuka}"
+name="kipuka-builder-$$"
+work="$(mktemp -d /private/tmp/kipuka-build.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+if ! git -C "$repo" cat-file -e "$commit^{commit}" 2>/dev/null; then
+  git clone https://github.com/czinda/kipuka.git "$work/repo"
+  repo="$work/repo"
+fi
+mkdir "$work/src"
+git -C "$repo" archive "$commit" | tar -x -C "$work/src"
+(cd "$work/src" && git apply "$here/fix.patch")
+if podman container exists "$name"; then
+  echo "$name already exists; inspect and remove the prior build container first." >&2
+  exit 1
+fi
+podman create --name "$name" --entrypoint /bin/sh quay.io/hummingbird/rust:latest-builder -c 'sleep infinity'
+trap 'podman rm -f "$name" >/dev/null; rm -rf "$work"' EXIT
+podman start "$name"
+podman exec "$name" mkdir -p /work
+podman cp "$work/src/." "$name:/work"
+podman exec "$name" /bin/sh -c '
+  set -e
+  dnf -y install krb5-devel sqlite-devel gcc-c++ make cmake pkgconf-pkg-config clang
+  cd /work
+  export CARGO_BUILD_JOBS=3
+  cargo test --locked -p kipuka-dogtag approval_nonce_tests
+  cargo build --locked --release --bin kipuka
+'
+mkdir -p "$(dirname "$out")"
+podman cp "$name:/work/target/release/kipuka" "$out"
+echo "Built $out"

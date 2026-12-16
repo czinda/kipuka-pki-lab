@@ -1,0 +1,9 @@
+.env*
+.state/
+.build/
+*.key
+*.pem
+*.p12
+*.age
+__pycache__/
+.state-hsm/
