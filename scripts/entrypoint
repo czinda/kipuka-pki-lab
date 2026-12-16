@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+if [[ ${1:-} == hsm ]]; then
+  install -d -m 700 /run/token /run/hsm
+  # Fresh provision: wait for partitions to be initialized. Restart: the token
+  # dbs already exist on the volume, so serve immediately.
+  if [[ ! -e /var/lib/token/ds.sql ]]; then
+    echo "HSM waiting for slot initialization"
+    until [[ -e /run/token/.slots-ready ]]; do sleep 1; done
+  fi
+  echo "Serving PKCS#11 on /run/hsm/hsm.sock"
+  source /opt/scripts/hsm.sh
+  hsm_serve
+fi
 if [[ ${LAB_HSM:-0} == 1 && -e /var/lib/.configured ]]; then
   echo "Waiting for token unlock"
   until [[ -e /run/token/unlocked ]]; do sleep 1; done
