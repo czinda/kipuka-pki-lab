@@ -1,0 +1,11 @@
+# Shared-HSM image: kryoptic + p11-kit-server, exposing one five-slot token db.
+# One partition per PKI role; slot order is fixed and relied on across the lab:
+#   slot 1=ds  2=ca  3=kra  4=est  5=ocsp
+FROM localhost/kipuka-lab:kryoptic-11.9.1
+RUN dnf -y --setopt=install_weak_deps=False install p11-kit-server && dnf clean all
+ENV KRYOPTIC_CONF=/etc/kryoptic-lab.conf
+RUN : >/etc/kryoptic-lab.conf; i=1; for role in ds ca kra est ocsp; do \
+      printf '%s\n' '[[slots]]' "slot = $i" 'dbtype = "sqlite"' \
+        "dbargs = \"/var/lib/token/$role.sql\"" '' >>/etc/kryoptic-lab.conf; \
+      i=$((i+1)); \
+    done
