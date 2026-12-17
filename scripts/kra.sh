@@ -34,6 +34,13 @@ if [[ ${LAB_HSM:-0} == 1 ]]; then
 pki_token_name=LAB-kra
 pki_token_password=$(cat /run/token/pin)
 pki_backup_keys=False"
+    if [[ ${LAB_HSM_SHARED:-0} == 1 ]]; then
+        # Shared HSM: register p11-kit-proxy in the instance NSS db so JSS can
+        # see the remote LAB-kra partition (instance db has no nss-sysinit).
+        hsm_defaults="$hsm_defaults
+pki_hsm_libfile=${LAB_PKCS11_MODULE:-/usr/lib64/p11-kit-proxy.so}
+pki_hsm_modulename=lab-hsm"
+    fi
     hsm_system="pki_storage_token=LAB-kra
 pki_transport_token=LAB-kra
 pki_audit_signing_token=LAB-kra

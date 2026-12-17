@@ -33,7 +33,14 @@ hsm_init_slots() {
 # Serve all partitions on one socket on the shared volume. Execs (becomes the
 # container's foreground process).
 hsm_serve() {
-  install -d -m 700 /run/hsm
+  # The role services connect as non-root users (pkiuser/dirsrv/nobody), so the
+  # socket directory must be traversable by others and the socket itself must be
+  # writable to them (connecting a unix socket requires write permission).
+  # p11-kit creates the socket mode 0711 (root-only connect), so widen it once it
+  # appears. Per-partition PINs remain the real access boundary: reaching the
+  # server is not the same as logging into a partition.
+  install -d -m 0711 /run/hsm
+  ( until [[ -S /run/hsm/hsm.sock ]]; do sleep 0.2; done; chmod 0666 /run/hsm/hsm.sock ) &
   exec p11-kit server -f -n /run/hsm/hsm.sock \
     -p /usr/lib64/pkcs11/libkryoptic_pkcs11.so 'pkcs11:'
 }
