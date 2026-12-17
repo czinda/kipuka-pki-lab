@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint and render
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell syntax
+        run: |
+          for f in lab scripts/*.sh scripts/health scripts/entrypoint build-*/build.sh; do
+            bash -n "$f"
+          done
+
+      - name: Python syntax
+        run: python3 -m py_compile scripts/*.py test-keygen.py
+
+      - name: Render the HSM variants
+        run: |
+          python3 scripts/render.py
+          python3 scripts/render.py nethsm
+          bash -n .build/kryoptic/lab
+          bash -n .build/nethsm/lab
+          # Rendered trees must not keep plain-stack names.
+          if grep -rnP '\blab-(ds|ca|kra|est|ocsp|hsm)\b(?!\.pem)|\bkipuka-stack\b' \
+              .build/kryoptic/lab .build/kryoptic/scripts \
+              .build/nethsm/lab .build/nethsm/scripts; then
+            echo "Plain-stack names survived rendering" >&2
+            exit 1
+          fi
+
+  # Provisions a whole stack from nothing and runs the lab's own checks.
+  # The HSM image is built from patched JSS and Dogtag sources, so this is
+  # also the only test of patches/.
+  stack:
+    name: Stack (${{ matrix.variant }})
+    needs: lint
+    # The lab's builder images are linux/arm64.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [kryoptic, nethsm]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q age podman
+          podman --version
+
+      - name: Create a throwaway age identity
+        run: |
+          # State is encrypted to this key. It exists only for this job.
+          umask 077
+          age-keygen -o "$RUNNER_TEMP/identity.txt" 2>/dev/null
+          echo "AGE_RECIPIENT=$(age-keygen -y "$RUNNER_TEMP/identity.txt")" >> "$GITHUB_ENV"
+
+      - name: Provision
+        run: ./lab --${{ matrix.variant }} up
+
+      - name: Token and vault checks
+        run: ./lab --${{ matrix.variant }} tokens
+
+      - name: Server-side key generation with KRA archival
+        run: ./lab --${{ matrix.variant }} keygen
+
+      - name: Status
+        run: ./lab --${{ matrix.variant }} status
+
+      - name: Revocation through OCSP
+        run: ./lab --${{ matrix.variant }} revocation
+
+      - name: Restart the shared HSM
+        if: matrix.variant == 'nethsm'
+        run: |
+          podman stop -t 20 nethsm-hsm
+          ./lab --nethsm start --identity-stdin < "$RUNNER_TEMP/identity.txt"
+          ./lab --nethsm tokens
+          ./lab --nethsm keygen
+
+      - name: Container state and logs
+        if: always()
+        run: |
+          podman ps -a
+          for c in $(podman ps -a --format '{{.Names}}'); do
+            echo "::group::$c"
+            podman logs --tail 60 "$c" 2>&1 || true
+            echo "::endgroup::"
+          done
