@@ -1,0 +1,272 @@
+diff --git a/base/src/main/java/org/mozilla/jss/crypto/KeyGenerator.java b/base/src/main/java/org/mozilla/jss/crypto/KeyGenerator.java
+index e653f5d..4268350 100644
+--- a/base/src/main/java/org/mozilla/jss/crypto/KeyGenerator.java
++++ b/base/src/main/java/org/mozilla/jss/crypto/KeyGenerator.java
+@@ -52,6 +52,18 @@ public interface KeyGenerator {
+      */
+     public void sensitiveKeys(boolean sensitive);
+ 
++    /**
++     * Tells the generator to generate extractable or unextractable keys.
++     * An extractable key can be wrapped off the token by another key
++     * (CKA_EXTRACTABLE).  If this method is not called, the default is
++     * token dependent: strict PKCS #11 tokens generate unextractable keys.
++     * @param extractable True to generate extractable keys.
++     */
++    public default void extractableKeys(boolean extractable) {
++        throw new UnsupportedOperationException(
++            "extractableKeys is not supported by this key generator");
++    }
++
+     /**
+      * Generates a symmetric key.
+      * @return Symmetric key.
+diff --git a/base/src/main/java/org/mozilla/jss/crypto/KeyWrapper.java b/base/src/main/java/org/mozilla/jss/crypto/KeyWrapper.java
+index 572ab86..cbe5a74 100644
+--- a/base/src/main/java/org/mozilla/jss/crypto/KeyWrapper.java
++++ b/base/src/main/java/org/mozilla/jss/crypto/KeyWrapper.java
+@@ -75,6 +75,25 @@ public interface KeyWrapper {
+         PrivateKey.Type type, PublicKey publicKey)
+         throws TokenException, InvalidKeyException, IllegalStateException;
+ 
++    /**
++     * Unwraps a private key, creating a temporary private key object, and
++     * says whether that key must be extractable (CKA_EXTRACTABLE), that is,
++     * whether it can itself be wrapped off the token afterwards.
++     *
++     * @param extractable True to request an extractable key. False leaves
++     *  the choice to the token, as the three-argument method does: strict
++     *  PKCS #11 tokens then create an unextractable key.
++     */
++    public default PrivateKey unwrapTemporaryPrivate(byte[] wrapped,
++        PrivateKey.Type type, PublicKey publicKey, boolean extractable)
++        throws TokenException, InvalidKeyException, IllegalStateException {
++        if (extractable) {
++            throw new UnsupportedOperationException(
++                "extractable unwrapping is not supported by this key wrapper");
++        }
++        return unwrapTemporaryPrivate(wrapped, type, publicKey);
++    }
++
+     /**
+      * @param keyLength The expected length of the key in bytes.  This is 
+      *   only used for variable-length keys (RC4) and non-padding
+diff --git a/base/src/main/java/org/mozilla/jss/pkcs11/PK11KeyGenerator.java b/base/src/main/java/org/mozilla/jss/pkcs11/PK11KeyGenerator.java
+index cbb0e03..b0bea5b 100644
+--- a/base/src/main/java/org/mozilla/jss/pkcs11/PK11KeyGenerator.java
++++ b/base/src/main/java/org/mozilla/jss/pkcs11/PK11KeyGenerator.java
+@@ -49,6 +49,12 @@ public final class PK11KeyGenerator implements KeyGenerator {
+     // -1: unspecified (token dependent)
+     private int sensitiveKeyMode = -1;
+ 
++    // Whether the key will be extractable or unextractable
++    //  1: extractable
++    //  0: unextractable
++    // -1: unspecified (token dependent)
++    private int extractableKeyMode = -1;
++
+     // Used to convert Java Password into a byte[].
+     private KeyGenerator.CharToByteConverter charToByte;
+ 
+@@ -157,6 +163,12 @@ public final class PK11KeyGenerator implements KeyGenerator {
+         this.sensitiveKeyMode = sensitive ? 1 : 0;
+     }
+ 
++    @Override
++    public void extractableKeys(boolean extractable)
++    {
++        this.extractableKeyMode = extractable ? 1 : 0;
++    }
++
+     /**
+      * Generates the key. This is the public interface, the actual
+      * work is done by native methods.
+@@ -217,7 +229,8 @@ public final class PK11KeyGenerator implements KeyGenerator {
+                     strength,
+                     (int) opFlags,
+                     temporaryKeyMode,
+-                    sensitiveKeyMode);
++                    sensitiveKeyMode,
++                    extractableKeyMode);
+         }
+     }
+ 
+@@ -320,7 +333,7 @@ public final class PK11KeyGenerator implements KeyGenerator {
+      */
+     private static native SymmetricKey
+     generateNormal(PK11Token token, KeyGenAlgorithm algorithm, int strength,
+-        int opFlags, boolean temporary, int sensitive)
++        int opFlags, boolean temporary, int sensitive, int extractable)
+         throws TokenException;
+ 
+     /**
+diff --git a/base/src/main/java/org/mozilla/jss/pkcs11/PK11KeyWrapper.java b/base/src/main/java/org/mozilla/jss/pkcs11/PK11KeyWrapper.java
+index 6333c9c..c1a15cd 100644
+--- a/base/src/main/java/org/mozilla/jss/pkcs11/PK11KeyWrapper.java
++++ b/base/src/main/java/org/mozilla/jss/pkcs11/PK11KeyWrapper.java
+@@ -403,7 +403,7 @@ public final class PK11KeyWrapper implements KeyWrapper {
+     unwrapPrivate(byte[] wrapped, PrivateKey.Type type, PublicKey publicKey)
+         throws TokenException, InvalidKeyException, IllegalStateException
+     {
+-        return baseUnwrapPrivate(wrapped, type, publicKey, false);
++        return baseUnwrapPrivate(wrapped, type, publicKey, false, false);
+     }
+ 
+     /**
+@@ -418,12 +418,21 @@ public final class PK11KeyWrapper implements KeyWrapper {
+         PublicKey publicKey)
+         throws TokenException, InvalidKeyException, IllegalStateException
+     {
+-        return baseUnwrapPrivate(wrapped, type, publicKey, true);
++        return baseUnwrapPrivate(wrapped, type, publicKey, true, false);
++    }
++
++    @Override
++    public PrivateKey
++    unwrapTemporaryPrivate(byte[] wrapped, PrivateKey.Type type,
++        PublicKey publicKey, boolean extractable)
++        throws TokenException, InvalidKeyException, IllegalStateException
++    {
++        return baseUnwrapPrivate(wrapped, type, publicKey, true, extractable);
+     }
+ 
+     private PrivateKey
+     baseUnwrapPrivate(byte[] wrapped, PrivateKey.Type type,
+-            PublicKey publicKey, boolean temporary)
++            PublicKey publicKey, boolean temporary, boolean extractable)
+         throws TokenException, InvalidKeyException, IllegalStateException
+     {
+         if( state != UNWRAP ) {
+@@ -447,7 +456,7 @@ public final class PK11KeyWrapper implements KeyWrapper {
+             assert(pubKey==null && privKey==null);
+             PrivateKey importedKey = nativeUnwrapPrivWithSym(
+                 token, symKey, wrapped, algorithm, algFromType(type),
+-                publicValue, IV, temporary);
++                publicValue, IV, temporary, extractable);
+ 
+             if (!temporary
+                     && publicKey instanceof org.mozilla.jss.pkcs11.PK11PubKey) {
+@@ -730,7 +739,8 @@ public final class PK11KeyWrapper implements KeyWrapper {
+     private static native PrivateKey
+     nativeUnwrapPrivWithSym(PK11Token token, SymmetricKey unwrappingKey,
+         byte[] wrappedKey, KeyWrapAlgorithm alg, Algorithm type,
+-        byte[] publicValue, byte[] IV, boolean temporary)
++        byte[] publicValue, byte[] IV, boolean temporary,
++        boolean extractable)
+             throws TokenException;
+ 
+     /**
+diff --git a/native/src/main/native/org/mozilla/jss/pkcs11/PK11KeyGenerator.c b/native/src/main/native/org/mozilla/jss/pkcs11/PK11KeyGenerator.c
+index dd5d841..74577d8 100644
+--- a/native/src/main/native/org/mozilla/jss/pkcs11/PK11KeyGenerator.c
++++ b/native/src/main/native/org/mozilla/jss/pkcs11/PK11KeyGenerator.c
+@@ -31,7 +31,7 @@
+ JNIEXPORT jobject JNICALL
+ Java_org_mozilla_jss_pkcs11_PK11KeyGenerator_generateNormal
+     (JNIEnv *env, jclass clazz, jobject token, jobject alg, jint strength,
+-    jint opFlags, jboolean temporary, jint sensitive)
++    jint opFlags, jboolean temporary, jint sensitive, jint extractable)
+ {
+     PK11SlotInfo *slot=NULL;
+     PK11SymKey *skey=NULL;
+@@ -60,6 +60,12 @@ Java_org_mozilla_jss_pkcs11_PK11KeyGenerator_generateNormal
+         attrFlags |= PK11_ATTR_INSENSITIVE;
+     }
+ 
++    if(extractable==1) {
++        attrFlags |= PK11_ATTR_EXTRACTABLE;
++    } else if(extractable==0) {
++        attrFlags |= PK11_ATTR_UNEXTRACTABLE;
++    }
++
+     /* generate the key */
+     skey = PK11_TokenKeyGenWithFlags(slot, mech, NULL /*param*/,
+                     strength/8 /*in bytes*/, NULL /*keyid*/,
+diff --git a/native/src/main/native/org/mozilla/jss/pkcs11/PK11KeyWrapper.c b/native/src/main/native/org/mozilla/jss/pkcs11/PK11KeyWrapper.c
+index 516b035..dc3bec6 100644
+--- a/native/src/main/native/org/mozilla/jss/pkcs11/PK11KeyWrapper.c
++++ b/native/src/main/native/org/mozilla/jss/pkcs11/PK11KeyWrapper.c
+@@ -311,7 +311,8 @@ JNIEXPORT jobject JNICALL
+ Java_org_mozilla_jss_pkcs11_PK11KeyWrapper_nativeUnwrapPrivWithSym
+     (JNIEnv *env, jclass clazz, jobject tokenObj, jobject unwrapperObj,
+         jbyteArray wrappedBA, jobject wrapAlgObj, jobject typeAlgObj,
+-        jbyteArray publicValueBA, jbyteArray ivBA, jboolean temporary)
++        jbyteArray publicValueBA, jbyteArray ivBA, jboolean temporary,
++        jboolean extractable)
+ {
+     PK11SlotInfo *slot;
+     PK11SymKey *unwrappingKey;
+@@ -446,6 +447,11 @@ Java_org_mozilla_jss_pkcs11_PK11KeyWrapper_nativeUnwrapPrivWithSym
+         isExtractable = PR_TRUE;
+     }
+ 
++    /* an explicit request from the caller applies to every token */
++    if( extractable ) {
++        isExtractable = PR_TRUE;
++    }
++
+     /* figure out which operations to enable for this key */
+     switch (keyType) {
+     case CKK_RSA:
+diff --git a/native/src/main/native/org/mozilla/jss/util/jssutil.c b/native/src/main/native/org/mozilla/jss/util/jssutil.c
+index f0e3dab..f440115 100644
+--- a/native/src/main/native/org/mozilla/jss/util/jssutil.c
++++ b/native/src/main/native/org/mozilla/jss/util/jssutil.c
+@@ -957,6 +957,7 @@ JSS_ExportEncryptedPrivKeyInfoV2(
+     CK_MECHANISM_TYPE pbeMechType;
+     CK_MECHANISM_TYPE cryptoMechType;
+     CK_MECHANISM cryptoMech;
++    PRBool keyDerivedInternally = PR_FALSE;
+ 
+     if (!pwitem || !pk) {
+         PORT_SetError(SEC_ERROR_INVALID_ARGS);
+@@ -997,6 +998,22 @@ JSS_ExportEncryptedPrivKeyInfoV2(
+     }
+ 
+     key = PK11_PBEKeyGen(slot, algid, pwitem, PR_FALSE, pwArg);
++    if (key == NULL) {
++        /* Some tokens advertise the PBE mechanism but reject the key
++         * template NSS sends (for example, strict PKCS #11 v3 tokens that
++         * require CKA_CLASS). The PBE key is derived from a password the
++         * caller already holds, so nothing is lost by deriving it in the
++         * internal slot. It is moved to the private key's slot below, and
++         * the private key is still wrapped there. */
++        PK11SlotInfo *internalSlot = PK11_GetInternalSlot();
++        if (internalSlot != NULL && internalSlot != slot) {
++            key = PK11_PBEKeyGen(internalSlot, algid, pwitem, PR_FALSE, pwArg);
++            keyDerivedInternally = (key != NULL) ? PR_TRUE : PR_FALSE;
++        }
++        if (internalSlot != NULL) {
++            PK11_FreeSlot(internalSlot);
++        }
++    }
+     if (key == NULL) {
+         rv = SECFailure;
+         goto loser;
+@@ -1016,8 +1033,24 @@ JSS_ExportEncryptedPrivKeyInfoV2(
+ 
+     /* If the key isn't in the private key slot, move it */
+     if (PK11_GetSlotFromKey(key) != pk->pkcs11Slot) {
+-        PK11SymKey *newkey = PK11_MoveSymKey(pk->pkcs11Slot,
+-                                             CKA_WRAP, 0, PR_FALSE, key);
++        PK11SymKey *newkey = NULL;
++
++        /* PK11_MoveSymKey would import an internally derived key as the
++         * generic secret its PBE mechanism implies, and strict tokens will
++         * not wrap with a generic secret. Import it as a key of the
++         * cipher's own type instead. */
++        if (keyDerivedInternally && PK11_ExtractKeyValue(key) == SECSuccess) {
++            SECItem *keyData = PK11_GetKeyData(key);
++            if (keyData != NULL) {
++                newkey = PK11_ImportSymKey(pk->pkcs11Slot, cryptoMechType,
++                                           PK11_OriginUnwrap, CKA_WRAP,
++                                           keyData, pwArg);
++            }
++        }
++        if (newkey == NULL) {
++            newkey = PK11_MoveSymKey(pk->pkcs11Slot,
++                                     CKA_WRAP, 0, PR_FALSE, key);
++        }
+ 	/* We expect the PK11_MoveSymKey to fail in fips mode,
+ 	 * thus the need for further intervention with JSS_KeyExchange
+ 	 */

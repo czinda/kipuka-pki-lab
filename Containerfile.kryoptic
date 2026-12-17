@@ -1,4 +1,54 @@
+# Builder: rebuild the installed JSS and two KRA classes with patches/ so KRA
+# key archival and recovery work on a strict PKCS #11 token.
+#
+# Dogtag and JSS lean on NSS softoken defaults (keys extractable, every usage
+# allowed). Kryoptic grants only what a key template asks for, so EST
+# server-side keygen fails at several points. See patches/README.md.
+FROM localhost/kipuka-lab:fedora45-11.9.1 AS extractable
+COPY patches/ /patches/
+RUN set -eu; \
+    dnf -y --setopt=install_weak_deps=False install dnf5-plugins rpm-build patch cpio zip unzip; \
+    mkdir -p /b /out; cd /b; \
+    # JSS: the exact source of the installed package, signature-checked.
+    want=$(rpm -q --qf '%{SOURCERPM}' dogtag-jss); \
+    dnf -y download --source dogtag-jss; \
+    test -e "$want"; rpmkeys --checksig "$want"; \
+    rpm -i --define "_topdir /b/rpmbuild" "$want"; \
+    cp /patches/jss-strict-pkcs11-token.patch /b/rpmbuild/SOURCES/9000-strict-pkcs11-token.patch; \
+    last=$(grep -n '^Patch:' /b/rpmbuild/SPECS/jss.spec | tail -1 | cut -d: -f1); \
+    sed -i "${last}a Patch:          9000-strict-pkcs11-token.patch" /b/rpmbuild/SPECS/jss.spec; \
+    dnf -y --setopt=install_weak_deps=False builddep --define '_without_tests 1' --define '_without_javadoc 1' /b/rpmbuild/SPECS/jss.spec; \
+    rpmbuild --define "_topdir /b/rpmbuild" -bb --without tests --without javadoc /b/rpmbuild/SPECS/jss.spec; \
+    arch=$(uname -m); v=${want%.src.rpm}; v=${v#jss-}; \
+    cp "/b/rpmbuild/RPMS/$arch/dogtag-jss-$v.$arch.rpm" "/b/rpmbuild/RPMS/$arch/dogtag-jss-tomcat-$v.$arch.rpm" /out/; \
+    # Locally built, so unsigned: digest-only verification for this one install.
+    rpm -Uvh --force --define '_pkgverify_level digest' /out/*.rpm; \
+    # Dogtag: patch and recompile only the two KRA classes from the signed source RPM.
+    pki=dogtag-pki-11.9.1-2.fc45.3; \
+    curl -fsSL --retry 3 -o "$pki.src.rpm" \
+      "https://kojipkgs.fedoraproject.org/packages/dogtag-pki/11.9.1/2.fc45.3/data/signed/f577861e/src/$pki.src.rpm"; \
+    rpmkeys --checksig "$pki.src.rpm"; \
+    test "$(rpm -q --qf '%{SOURCERPM}' dogtag-pki-kra)" = "$pki.src.rpm"; \
+    mkdir srpm pki; (cd srpm && rpm2cpio "../$pki.src.rpm" | cpio -idm --quiet); \
+    tar xf srpm/pki-11.9.1.tar.gz -C pki --strip-components=1; \
+    patch -d pki -p1 </patches/pki-kra-strict-pkcs11-token.patch; \
+    cp=$(find /usr/share/java /usr/share/pki /usr/share/tomcat/lib -name '*.jar' | tr '\n' ':'); \
+    javac --release 17 -nowarn -proc:none -d classes -cp "$cp" \
+      pki/base/kra/src/main/java/com/netscape/kra/StorageKeyUnit.java \
+      pki/base/kra/src/main/java/com/netscape/kra/RecoveryService.java; \
+    test "$(cd classes && find . -name '*.class' | sort | tr '\n' ' ')" = \
+      './com/netscape/kra/RecoveryService.class ./com/netscape/kra/StorageKeyUnit.class '; \
+    cp /usr/share/java/pki/pki-kra.jar /out/pki-kra.jar; \
+    (cd classes && zip -q /out/pki-kra.jar com/netscape/kra/StorageKeyUnit.class com/netscape/kra/RecoveryService.class); \
+    unzip -p /out/pki-kra.jar com/netscape/kra/StorageKeyUnit.class | grep -aq extractableKeys
+
 FROM localhost/kipuka-lab:fedora45-11.9.1
 RUN dnf -y --setopt=install_weak_deps=False install kryoptic opensc && dnf clean all
+COPY --from=extractable /out/ /tmp/extractable/
+RUN set -eu; \
+    rpm -Uvh --force --define '_pkgverify_level digest' /tmp/extractable/*.rpm; \
+    install -m 0644 /tmp/extractable/pki-kra.jar /usr/share/java/pki/pki-kra.jar; \
+    unzip -p /usr/share/java/jss/jss.jar org/mozilla/jss/crypto/KeyGenerator.class | grep -aq extractableKeys; \
+    rm -rf /tmp/extractable
 ENV KRYOPTIC_CONF=/etc/kryoptic-lab.conf
 RUN printf '%s\n' '[[slots]]' 'slot = 1' 'dbtype = "sqlite"' 'dbargs = "/var/lib/token/token.sql"' >/etc/kryoptic-lab.conf

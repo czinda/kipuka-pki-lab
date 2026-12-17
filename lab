@@ -3,14 +3,20 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export LAB_HSM=0
 export LAB_HSM_SHARED=0
+# HSM images carry a checksum of patches/ and their Containerfile as a label,
+# so an image built from older patches (or none) is rebuilt.
+hsm_patch_id() { cat patches/*.patch Containerfile.kryoptic | cksum | cut -d' ' -f1; }
+hsm_image_current() {
+  [[ $(podman image inspect --format '{{index .Labels "kipuka.hsm-patches"}}' "$1" 2>/dev/null) == "$(hsm_patch_id)" ]]
+}
 if [[ ${1:-} == --kryoptic ]]; then
   shift
   umask 077
   mkdir -p .state-hsm .build
   if [[ ${1:-} == up || ${1:-} == build ]]; then
     ./lab build
-    if ! podman image exists localhost/kipuka-lab:kryoptic-11.9.1; then
-      podman build -t localhost/kipuka-lab:kryoptic-11.9.1 -f Containerfile.kryoptic .
+    if ! hsm_image_current localhost/kipuka-lab:kryoptic-11.9.1; then
+      podman build --label "kipuka.hsm-patches=$(hsm_patch_id)" -t localhost/kipuka-lab:kryoptic-11.9.1 -f Containerfile.kryoptic .
     fi
     if [[ $1 == build ]]; then exit 0; fi
   fi
@@ -23,11 +29,11 @@ elif [[ ${1:-} == --nethsm ]]; then
   mkdir -p .state-nethsm .build
   if [[ ${1:-} == up || ${1:-} == build ]]; then
     ./lab build
-    if ! podman image exists localhost/kipuka-lab:kryoptic-11.9.1; then
-      podman build -t localhost/kipuka-lab:kryoptic-11.9.1 -f Containerfile.kryoptic .
+    if ! hsm_image_current localhost/kipuka-lab:kryoptic-11.9.1; then
+      podman build --label "kipuka.hsm-patches=$(hsm_patch_id)" -t localhost/kipuka-lab:kryoptic-11.9.1 -f Containerfile.kryoptic .
     fi
-    if ! podman image exists localhost/kipuka-lab:nethsm-11.9.1; then
-      podman build -t localhost/kipuka-lab:nethsm-11.9.1 -f Containerfile.nethsm .
+    if ! hsm_image_current localhost/kipuka-lab:nethsm-11.9.1; then
+      podman build --label "kipuka.hsm-patches=$(hsm_patch_id)" -t localhost/kipuka-lab:nethsm-11.9.1 -f Containerfile.nethsm .
     fi
   fi
   python3 scripts/render.py nethsm
