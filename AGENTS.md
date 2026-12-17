@@ -1,70 +1,88 @@
 # AGENTS.md — Project context for AI assistants
 
-> **Instructions for humans**: Replace all **[EXAMPLE]** blocks with your project's truth. Delete lines that say `<!-- ... -->` after you've filled sections. This file is the **single most important** lever for agent quality.
-
 ## Project objective
 
-**[EXAMPLE]** Build and maintain *Acme Service*: an internal API that authenticates users and issues short-lived tokens for downstream services.
+A local, podman-based lab that stands up a working Dogtag PKI and exercises it
+end to end: 389 Directory Server, a Dogtag CA and KRA, an EST server (kipuka)
+and an OCSP responder (hoike).
 
-- **Success looks like**: **[EXAMPLE]** Reliable auth, clear APIs, measurable latency SLOs, security reviews passed.
-- **Non-goals**: **[EXAMPLE]** We are not a general identity provider for external customers in this repo.
+- **Success looks like**: `./lab up` gives a healthy stack on one machine, and
+  `./lab test` proves issuance, EST server-side key generation with KRA
+  archival, and revocation through OCSP. The same holds with keys on an HSM.
+- **Non-goals**: this is a lab, not a production deployment. It is not hardened
+  for multi-user hosts and its HSM is a software token.
 
 ## How we work (agentic first)
 
-- **Human role**: intent, architecture trade-offs, security-sensitive decisions, final review and merge.
-- **Agent role**: implementation drafts, refactors, tests, docs—always reviewed by a human familiar with the area.
-- **Issues**: prefer **Goal + Acceptance criteria**; link files and constraints (see `docs/agentic-sdlc.md`).
+- **Human role**: intent, architecture trade-offs, security-sensitive decisions,
+  final review and merge.
+- **Agent role**: implementation drafts, refactors, tests, docs. A human
+  familiar with the area reviews everything.
+- **Issues**: prefer Goal + Acceptance criteria. Designs and plans live in
+  `docs/superpowers/`.
 
 ## Architecture (high level)
 
-**[EXAMPLE]**
+Five roles run as containers in one pod: `ds`, `ca`, `kra`, `est`, `ocsp`.
+The lab has three topologies that differ only in where private keys live:
 
-- **Entry points**: `cmd/server/`, HTTP on `:8080`
-- **Core packages**: `internal/auth/`, `internal/token/`, `internal/storage/`
-- **Integrations**: PostgreSQL, Redis (session cache), corporate LDAP (read-only)
+| Command | Topology | Keys |
+|---|---|---|
+| `./lab` | Plain | NSS softoken in each container |
+| `./lab --kryoptic` | Embedded HSM | A Kryoptic token inside each container |
+| `./lab --nethsm` | Shared HSM | One Kryoptic container (`nethsm-hsm`) serving five partitions over a p11-kit unix socket |
+
+Each topology has its own pod, container names, volumes, ports and state
+directory, so all three can run together. See
+[docs/topologies.md](docs/topologies.md) for names, ports, the slot layout and
+debugging.
 
 ## Repository layout
 
-**[EXAMPLE]**
-
 | Path | Purpose |
 |------|---------|
-| `cmd/` | Binaries |
-| `internal/` | Private application code |
-| `pkg/` | Shared libraries (if any) |
-| `docs/` | Design notes, runbooks |
-| `test/` | Integration tests, fixtures |
+| `lab` | Entry point: `build`, `up`, `start`, `stop`, `status`, `keygen`, `revocation`, `tokens`, `test`, `logs` |
+| `scripts/` | Provisioning and check scripts, written for the plain stack |
+| `scripts/render.py` | Renders the HSM variants into `.build/kryoptic` and `.build/nethsm` |
+| `config/` | kipuka and hoike configuration |
+| `Containerfile*` | Base image, plus the Kryoptic and shared-HSM images |
+| `patches/` | JSS and Dogtag patches built into the HSM images |
+| `build-kipuka/`, `build-hoike/` | Build the EST and OCSP binaries |
+| `docs/` | Topology reference, designs and plans |
+| `.state*`, `.build/` | Generated, git-ignored. Encrypted secrets and rendered scripts |
 
 ## Conventions
 
-- **Style / lint**: **[EXAMPLE]** `make lint`, `make test` must pass before merge.
-- **Commits**: Use conventional commits; include `Assisted-by:` or `Generated-by:` per `REDHAT.md` when AI assisted.
-- **Secrets**: Never commit real credentials; use env vars and local `.env` (gitignored) with synthetic values in docs.
-
-## Common tasks (copy-paste prompts)
-
-**[EXAMPLE]** Good starter prompts for new contributors:
-
-- "Using `skills/product-manager.md`: turn this BU ask into an ACME epic/story with Goal + Acceptance Criteria; search Jira for duplicates first."
-- "Using `skills/uxd-experience-review.md`: draft experience requirements for this feature proposal; save under `docs/ux-reviews/` if useful."
-- "Implement the handler in `internal/auth/handlers.go` following the pattern in `internal/token/handlers.go`; add tests under `internal/auth/…_test.go`."
-- "Using `skills/engineer.md`: implement ACME-123 from Jira (read AC via MCP), then use `skills/test-writing-qe.md` for tests against the same AC; run the project lint/test commands before updating Jira."
-- "Using `skills/adversarial-qe.md`: red-team this PR against the ticket AC and flag security or edge-case issues."
-- "Using `skills/product-security.md`: review dependencies and container images for this release; summarize CVE and license gaps."
-- "Update `docs/runbook.md` with the new failure mode we discussed; keep sections short—or use `skills/docs-writer/` for Red Hat–style internal docs."
-- "Using `skills/performance-agent.md`: run benchmarks for this change, compare to the repo baseline, and validate our SLOs; recommend CI updates if gaps exist."
-- "Using `skills/xe-support-review.md`: assess this release for support-case risk (docs, errors, defaults) before GA."
+- **Checks**: `./lab <variant> test`, and `tokens` on the HSM stacks, must pass
+  before merge. There is no unit-test suite; the lab commands are the tests.
+- **Commits**: conventional commits, with `Assisted-by:` or `Generated-by:` per
+  `REDHAT.md` when AI assisted.
+- **Secrets**: never commit credentials. State is encrypted with `age` to
+  `AGE_RECIPIENT`. PINs and keys must not reach disk unencrypted, logs or image
+  layers.
+- **Gating**: HSM-only behavior is guarded on `LAB_HSM` and `LAB_HSM_SHARED` so
+  the plain stack keeps its behavior.
 
 ## Things agents often get wrong here
 
-**[EXAMPLE]**
-
-- Reusing deprecated `legacy/jwt` package—use `internal/token` only.
-- Assuming LDAP is writable—it is read-only.
-- **Product engineering**: Starting or finishing work **without** a Jira ticket (“dark work”), or skipping **acceptance criteria** / agile hygiene—see **`skills/product-engineering.md`** and Jira-first notes in **`docs/agentic-sdlc.md`**.
+- Editing files under `.build/kryoptic` or `.build/nethsm`. They are rendered
+  from `lab`, `scripts/` and `config/` on every HSM command and overwritten.
+- Using `lab-<role>` names against an HSM stack. Sources say `lab-ca`; the
+  running containers are `hsm-ca` or `nethsm-ca`.
+- Editing `CS.cfg` in a running HSM-stack CA or KRA and expecting it to last.
+  `/etc/pki` is tmpfs there and is restored from a sealed vault on restart.
+  Change `scripts/finalize.sh` before its snapshot step instead.
+- Assuming softoken behavior on Kryoptic. It grants a key only the attributes
+  its template asks for and lacks deprecated mechanisms (3DES,
+  `CKM_AES_KEY_WRAP_PAD`). See `patches/README.md`.
+- Tearing down or re-provisioning a stack without asking. That destroys its keys
+  and replaces the encrypted state.
+- Testing while provisioning is still running. Wait for the `up` command to
+  exit before running checks.
 
 ## Key links
 
-- Principles and tenets: [docs/principles.md](docs/principles.md)
-- Playbook: [docs/agentic-sdlc.md](docs/agentic-sdlc.md)
-- Policy: [REDHAT.md](REDHAT.md)
+- Topologies: [docs/topologies.md](docs/topologies.md)
+- HSM patches: [patches/README.md](patches/README.md)
+- Shared-HSM design: [docs/superpowers/specs/2026-12-16-shared-hsm-variant-design.md](docs/superpowers/specs/2026-12-16-shared-hsm-variant-design.md)
+- Policy: [REDHAT.md](REDHAT.md), [CONTRIBUTING.md](CONTRIBUTING.md)
