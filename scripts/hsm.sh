@@ -40,6 +40,9 @@ hsm_serve() {
   # appears. Per-partition PINs remain the real access boundary: reaching the
   # server is not the same as logging into a partition.
   install -d -m 0711 /run/hsm
+  # The socket is on a volume. One left by an unclean stop would satisfy the
+  # chmod loop at once and leave the new socket root-only, so remove it first.
+  rm -f /run/hsm/hsm.sock
   ( until [[ -S /run/hsm/hsm.sock ]]; do sleep 0.2; done; chmod 0666 /run/hsm/hsm.sock ) &
   exec p11-kit server -f -n /run/hsm/hsm.sock \
     -p /usr/lib64/pkcs11/libkryoptic_pkcs11.so 'pkcs11:'

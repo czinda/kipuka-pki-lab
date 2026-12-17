@@ -14,7 +14,9 @@ case "$1" in
     test -S /run/hsm/hsm.sock || exit 1
     mkdir -p /etc/pkcs11/modules
     [[ -e /etc/pkcs11/modules/hsm.module ]] || printf 'remote: unix:path=/run/hsm/hsm.sock\n' >/etc/pkcs11/modules/hsm.module
-    [[ $(pkcs11-tool --module /usr/lib64/p11-kit-proxy.so --list-slots 2>/dev/null | grep -c 'token label') -ge 5 ]]
+    # Probe as an unprivileged user, like the roles. Root would also count the
+    # local token files and could connect to a socket the roles cannot use.
+    [[ $(runuser -u nobody -- pkcs11-tool --module /usr/lib64/p11-kit-proxy.so --list-slots 2>/dev/null | grep -c 'token label') -ge 5 ]]
     ;;
  *) exit 64 ;;
 esac

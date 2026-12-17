@@ -21,20 +21,13 @@ case "$1" in
     grep -q '^internaldb.ldapconn.secureConn=true' "/etc/pki/pki-tomcat/$1/CS.cfg"
     ;;
   ds)
-    if [[ ${LAB_HSM_SHARED:-0} == 1 ]]; then
-      # Shared HSM: the DS TLS key is in the internal softoken (NSS cannot serve
-      # LDAPS from a Kryoptic-resident key), so LAB-ds carries no private key --
-      # only the never-extractable sealing key verified below. /etc/dirsrv
-      # persists on a volume so dse.ldif survives the unlock restarts.
-      expected=0
-      certutil -L -d "sql:/etc/dirsrv/slapd-lab" -n Server-Cert >/dev/null
-    else
-      # Embedded HSM: the DS TLS key lives on LAB-ds; the instance is rebuilt
-      # from tmpfs each start.
-      expected=1
-      grep -q ' /etc/dirsrv tmpfs ' /proc/mounts
-      grep -iq '^nsSSLToken: LAB-ds' /etc/dirsrv/slapd-lab/dse.ldif
-    fi
+    # The DS TLS key is in the internal softoken (see directory-tls.sh), so
+    # LAB-ds carries no private key, only the never-extractable sealing key
+    # verified below. The instance config must be on tmpfs: it persists only
+    # inside the sealed snapshot.
+    expected=0
+    grep -q ' /etc/dirsrv tmpfs ' /proc/mounts
+    certutil -L -d "sql:/etc/dirsrv/slapd-lab" -n Server-Cert >/dev/null
     [[ ! -e /run/lab/ds.p12 ]]
     ;;
   est)

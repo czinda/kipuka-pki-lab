@@ -9,14 +9,14 @@ if [[ ${LAB_HSM:-0} == 1 ]]; then
   # Fedora NSS already registers Kryoptic through p11-kit-proxy.
   modutil -dbdir "sql:$ds" -list | grep -F 'p11-kit-proxy' >/dev/null
 fi
-# The DS TLS key lives in the internal NSS softoken, not on the HSM. NSS cannot
-# serve LDAPS from a Kryoptic-resident key: the secure listener resolves the
-# server key by certificate (PK11_FindKeyByDERCert), which fails for a key on
-# the Kryoptic token -- unlike Dogtag/JSS, which look keys up by nickname. Every
-# PKI signing key still lives on the HSM, and the HSM still wraps this instance's
-# sealed snapshot (vault.py seal ds), so DS state stays HSM-protected at rest.
-# This import matches the non-HSM path, so DS serves from its default personality
-# (Server-Cert) on the internal token, unlocked by pwdfile.txt alone.
+# In every topology the DS TLS key lives in the internal NSS softoken, not on
+# the HSM. With the key on a Kryoptic token (local or remote) ns-slapd exits at
+# TLS startup: the secure listener resolves the server key by certificate
+# (PK11_FindKeyByDERCert), which fails there, unlike Dogtag/JSS, which look keys
+# up by nickname. Every PKI signing key still lives on the HSM. On the HSM
+# stacks /etc/dirsrv is tmpfs and persists only inside the snapshot sealed
+# below, whose wrap key never leaves the HSM, so this key is not on disk in the
+# clear. DS serves from its default personality (Server-Cert).
 pk12util -i ds.p12 -d "$ds" -k "$ds/pwdfile.txt" -w client.pw
 chown dirsrv:dirsrv "$ds"/{cert9.db,key4.db}
 ldapmodify -H ldap://ds.kipuka.localhost -x -D 'cn=Directory Manager' -y ds.pw <<EOF

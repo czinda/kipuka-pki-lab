@@ -57,7 +57,8 @@ if [[ $LAB_HSM == 1 ]]; then
     cf=/etc/pki/pki-tomcat/kra/CS.cfg
     grep -q "^kra.keygen.extractablePairs=" "$cf" ||
       printf "kra.keygen.temporaryPairs=true\nkra.keygen.sensitivePairs=true\nkra.keygen.extractablePairs=true\n" >>"$cf"
-    grep -q "^kra.legacyPKCS12=" "$cf" || printf "kra.legacyPKCS12=false\n" >>"$cf"'
+    grep -q "^kra.legacyPKCS12=" "$cf" || printf "kra.legacyPKCS12=false\n" >>"$cf"
+    grep -q "^kra.storageUnit.wrapping.1.payloadWrapAlgorithm=AES KeyWrap/Wrapped$" "$cf"'
   snapshot ca
   snapshot kra
 fi

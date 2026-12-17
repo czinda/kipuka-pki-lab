@@ -11,8 +11,13 @@ RUN set -eu; \
     mkdir -p /b /out; cd /b; \
     # JSS: the exact source of the installed package, signature-checked.
     want=$(rpm -q --qf '%{SOURCERPM}' dogtag-jss); \
-    dnf -y download --source dogtag-jss; \
-    test -e "$want"; rpmkeys --checksig "$want"; \
+    jssvr=$(rpm -q --qf '%{VERSION}-%{RELEASE}' dogtag-jss); \
+    # Ask for the installed build, not the newest; fall back to koji once the
+    # repositories have moved on.
+    dnf -y download --source "dogtag-jss-$jssvr" || true; \
+    test -e "$want" || curl -fsSL --retry 3 -o "$want" \
+      "https://kojipkgs.fedoraproject.org/packages/jss/${jssvr%-*}/${jssvr##*-}/data/signed/f577861e/src/$want"; \
+    test -e "$want"; rpmkeys --checksig "$want" | grep -q 'signatures OK'; \
     rpm -i --define "_topdir /b/rpmbuild" "$want"; \
     cp /patches/jss-strict-pkcs11-token.patch /b/rpmbuild/SOURCES/9000-strict-pkcs11-token.patch; \
     last=$(grep -n '^Patch:' /b/rpmbuild/SPECS/jss.spec | tail -1 | cut -d: -f1); \
@@ -27,7 +32,7 @@ RUN set -eu; \
     pki=dogtag-pki-11.9.1-2.fc45.3; \
     curl -fsSL --retry 3 -o "$pki.src.rpm" \
       "https://kojipkgs.fedoraproject.org/packages/dogtag-pki/11.9.1/2.fc45.3/data/signed/f577861e/src/$pki.src.rpm"; \
-    rpmkeys --checksig "$pki.src.rpm"; \
+    rpmkeys --checksig "$pki.src.rpm" | grep -q 'signatures OK'; \
     test "$(rpm -q --qf '%{SOURCERPM}' dogtag-pki-kra)" = "$pki.src.rpm"; \
     mkdir srpm pki; (cd srpm && rpm2cpio "../$pki.src.rpm" | cpio -idm --quiet); \
     tar xf srpm/pki-11.9.1.tar.gz -C pki --strip-components=1; \

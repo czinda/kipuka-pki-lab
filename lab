@@ -5,7 +5,7 @@ export LAB_HSM=0
 export LAB_HSM_SHARED=0
 # HSM images carry a checksum of patches/ and their Containerfile as a label,
 # so an image built from older patches (or none) is rebuilt.
-hsm_patch_id() { cat patches/*.patch Containerfile.kryoptic | cksum | cut -d' ' -f1; }
+hsm_patch_id() { cat patches/*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
 hsm_image_current() {
   [[ $(podman image inspect --format '{{index .Labels "kipuka.hsm-patches"}}' "$1" 2>/dev/null) == "$(hsm_patch_id)" ]]
 }
@@ -60,7 +60,7 @@ build() {
 }
 provision() {
   : "${AGE_RECIPIENT:?Export your age public recipient before first deployment}"
-  if [[ -e .state/material.age ]] || podman pod exists kipuka-stack || podman volume ls --format '{{.Name}}' | grep '^stack-\(ca\|kra\|ds\|ocsp\|est\)-' >/dev/null; then
+  if [[ -e .state/material.age ]] || podman pod exists kipuka-stack || podman volume ls --format '{{.Name}}' | grep '^stack-\(ca\|kra\|ds\|ocsp\|est\|hsm\)-' >/dev/null; then
     echo "Existing lab assets detected. Use ./lab status or ./lab start." >&2
     exit 1
   fi
@@ -84,6 +84,10 @@ provision() {
   (source scripts/finalize.sh)
 }
 status() {
+  if [[ $LAB_HSM_SHARED == 1 ]]; then
+    podman healthcheck run lab-hsm >/dev/null
+    podman inspect --format '{{.Name}}  {{.Config.Hostname}}  {{.State.Health.Status}}' lab-hsm
+  fi
   for role in ds ca kra ocsp est; do
     podman healthcheck run "lab-$role" >/dev/null
     podman inspect --format '{{.Name}}  {{.Config.Hostname}}  {{.State.Health.Status}}' "lab-$role"
@@ -93,6 +97,11 @@ status() {
   done
 }
 start() {
+  if [[ $LAB_HSM_SHARED == 1 ]] && ! podman healthcheck run lab-hsm >/dev/null 2>&1; then
+    # The roles hold PKCS #11 sessions on a socket that is gone. Stop them so
+    # the unlock path below restarts each one against the new HSM process.
+    podman stop -t 20 lab-est lab-ocsp lab-kra lab-ca lab-ds >/dev/null 2>&1 || true
+  fi
   if podman exec lab-est test -e /run/lab/.ready 2>/dev/null && podman exec lab-ocsp test -e /run/lab/.ready 2>/dev/null; then
     status
     return
@@ -115,16 +124,18 @@ case "${1:-status}" in
   build) build ;;
   up) if podman pod exists kipuka-stack; then start; else provision; fi ;;
   start) start "${2:-}" ;;
-  stop) podman stop -t 20 lab-est lab-ocsp lab-kra lab-ca; podman stop -t 20 lab-ds ;;
+  stop)
+    podman stop -t 20 lab-est lab-ocsp lab-kra lab-ca; podman stop -t 20 lab-ds
+    if [[ $LAB_HSM_SHARED == 1 ]]; then podman stop -t 20 lab-hsm; fi ;;
   status) status ;;
   keygen) bash scripts/keygen.sh ;;
   revocation) podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
   tokens)
-    [[ $LAB_HSM == 1 ]] || { echo "Use ./lab --kryoptic tokens" >&2; exit 64; }
+    [[ $LAB_HSM == 1 ]] || { echo "Use ./lab --kryoptic tokens or ./lab --nethsm tokens" >&2; exit 64; }
     for role in ds ca kra est ocsp; do
       podman exec -i "lab-$role" bash -s -- "$role" <scripts/check-token.sh
     done ;;
   test) status; bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
-  logs) case "${2:-}" in ds|ca|kra|est|ocsp) podman logs --tail 80 "lab-$2" ;; *) exit 64 ;; esac ;;
-  *) echo "Usage: ./lab [--kryoptic] {build|up|start|stop|status|keygen|revocation|test|tokens|logs ROLE}" >&2; exit 64 ;;
+  logs) case "${2:-}" in ds|ca|kra|est|ocsp|hsm) podman logs --tail 80 "lab-$2" ;; *) exit 64 ;; esac ;;
+  *) echo "Usage: ./lab [--kryoptic|--nethsm] {build|up|start|stop|status|keygen|revocation|test|tokens|logs ROLE}" >&2; exit 64 ;;
 esac

@@ -38,8 +38,21 @@ from a passphrase the KRA already holds in memory.
 
 ## Related settings
 
-`scripts/finalize.sh` sets three KRA options for the HSM stacks: the KWP
-payload wrap, `kra.keygen.extractablePairs`, and `kra.legacyPKCS12=false`.
+`scripts/finalize.sh` changes three things in the KRA's `CS.cfg` on the HSM
+stacks:
+
+- the KWP payload wrap (`kra.storageUnit.wrapping.1.payloadWrapAlgorithm`)
+- generated key pairs that are temporary, sensitive and extractable
+  (`kra.keygen.temporaryPairs`, `sensitivePairs`, `extractablePairs`)
+- the PBES2 PKCS #12 path (`kra.legacyPKCS12=false`)
+
+## Known limits
+
+- Only RSA server-side key generation is tested. The JSS unwrap option sets
+  `CKA_EXTRACTABLE` for RSA, EC and the ML key types, not for DSA, so DSA key
+  recovery on Kryoptic would still fail.
+- The PBE fallback applies to any token whose PBE key generation fails. An
+  upstream version should make it opt-in or log it.
 
 ## Upstream
 
