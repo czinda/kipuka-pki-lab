@@ -21,9 +21,20 @@ case "$1" in
     grep -q '^internaldb.ldapconn.secureConn=true' "/etc/pki/pki-tomcat/$1/CS.cfg"
     ;;
   ds)
-    expected=1
-    grep -q ' /etc/dirsrv tmpfs ' /proc/mounts
-    grep -iq '^nsSSLToken: LAB-ds' /etc/dirsrv/slapd-lab/dse.ldif
+    if [[ ${LAB_HSM_SHARED:-0} == 1 ]]; then
+      # Shared HSM: the DS TLS key is in the internal softoken (NSS cannot serve
+      # LDAPS from a Kryoptic-resident key), so LAB-ds carries no private key --
+      # only the never-extractable sealing key verified below. /etc/dirsrv
+      # persists on a volume so dse.ldif survives the unlock restarts.
+      expected=0
+      certutil -L -d "sql:/etc/dirsrv/slapd-lab" -n Server-Cert >/dev/null
+    else
+      # Embedded HSM: the DS TLS key lives on LAB-ds; the instance is rebuilt
+      # from tmpfs each start.
+      expected=1
+      grep -q ' /etc/dirsrv tmpfs ' /proc/mounts
+      grep -iq '^nsSSLToken: LAB-ds' /etc/dirsrv/slapd-lab/dse.ldif
+    fi
     [[ ! -e /run/lab/ds.p12 ]]
     ;;
   est)
@@ -40,7 +51,7 @@ case "$1" in
 esac
 grep -q ' /run tmpfs ' /proc/mounts
 keys=$(list "$1" privkey)
-count=$(grep -c 'Private Key Object' <<<"$keys")
+count=$(grep -c 'Private Key Object' <<<"$keys" || true)
 [[ $count -ge $expected ]]
 if grep -E 'Access:.*( |, )extractable(,|$)' <<<"$keys" | grep -v 'never extractable'; then exit 1; fi
 list "$1" secrkey | grep 'never extractable' >/dev/null

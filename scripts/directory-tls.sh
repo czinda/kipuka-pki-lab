@@ -8,38 +8,16 @@ if [[ ${LAB_HSM:-0} == 1 ]]; then
   test -r /run/token/pin
   # Fedora NSS already registers Kryoptic through p11-kit-proxy.
   modutil -dbdir "sql:$ds" -list | grep -F 'p11-kit-proxy' >/dev/null
-  # NSS cannot import PKCS#12 private keys into this Kryoptic token.
-  # Convert in tmpfs and import matching key/certificate objects directly.
-  umask 077
-  temp="$(mktemp -d /run/lab/ds-import.XXXXXX)"
-  trap 'rm -rf "$temp"' EXIT
-  openssl pkcs12 -in ds.p12 -nocerts -noenc -passin file:client.pw |
-    openssl pkcs8 -topk8 -nocrypt -outform DER -out "$temp/key.der"
-  openssl pkcs12 -in ds.p12 -clcerts -nokeys -passin file:client.pw |
-    openssl x509 -outform DER -out "$temp/cert.der"
-  LAB_PIN=$(cat /run/token/pin)
-  export LAB_PIN
-  module=${LAB_PKCS11_MODULE:-/usr/lib64/pkcs11/libkryoptic_pkcs11.so}
-  pkcs11-tool --module "$module" --token-label LAB-ds --login --pin env:LAB_PIN \
-    --write-object "$temp/key.der" --type privkey --id 01 --label Server-Cert \
-    --private --sensitive --usage-sign --usage-decrypt >/dev/null
-  pkcs11-tool --module "$module" --token-label LAB-ds --login --pin env:LAB_PIN \
-    --write-object "$temp/cert.der" --type cert --id 01 --label Server-Cert >/dev/null
-  rm -rf "$temp"
-  trap - EXIT
-  # 389 DS reads one token-name/password pair per line at startup.
-  {
-    printf 'Internal (Software Token):'
-    cat "$ds/pwdfile.txt"
-    printf '\nLAB-ds:'
-    cat /run/token/pin
-    printf '\n'
-  } > "$ds/pin.txt"
-  chmod 600 "$ds/pin.txt"
-  chown dirsrv:dirsrv "$ds/pin.txt"
-else
-  pk12util -i ds.p12 -d "$ds" -k "$ds/pwdfile.txt" -w client.pw
 fi
+# The DS TLS key lives in the internal NSS softoken, not on the HSM. NSS cannot
+# serve LDAPS from a Kryoptic-resident key: the secure listener resolves the
+# server key by certificate (PK11_FindKeyByDERCert), which fails for a key on
+# the Kryoptic token -- unlike Dogtag/JSS, which look keys up by nickname. Every
+# PKI signing key still lives on the HSM, and the HSM still wraps this instance's
+# sealed snapshot (vault.py seal ds), so DS state stays HSM-protected at rest.
+# This import matches the non-HSM path, so DS serves from its default personality
+# (Server-Cert) on the internal token, unlocked by pwdfile.txt alone.
+pk12util -i ds.p12 -d "$ds" -k "$ds/pwdfile.txt" -w client.pw
 chown dirsrv:dirsrv "$ds"/{cert9.db,key4.db}
 ldapmodify -H ldap://ds.kipuka.localhost -x -D 'cn=Directory Manager' -y ds.pw <<EOF
 dn: cn=config
@@ -50,17 +28,6 @@ nsslapd-security: on
 replace: nsslapd-extract-pemfiles
 nsslapd-extract-pemfiles: off
 EOF
-if [[ ${LAB_HSM:-0} == 1 ]]; then
-  ldapmodify -H ldap://ds.kipuka.localhost -x -D 'cn=Directory Manager' -y ds.pw <<EOF
-dn: cn=RSA,cn=encryption,cn=config
-changetype: modify
-replace: nsSSLToken
-nsSSLToken: LAB-ds
--
-replace: nsSSLPersonalitySSL
-nsSSLPersonalitySSL: Server-Cert
-EOF
-fi
 kill -TERM "$(cat /run/dirsrv/slapd-lab.pid)"
 for _ in {1..60}; do pgrep -x ns-slapd >/dev/null || break; sleep 1; done
 if pgrep -x ns-slapd >/dev/null; then exit 1; fi
