@@ -7,7 +7,32 @@ new_tokens() {
     printf '%s %s %s\n' "$role" "$(openssl rand -hex 16)" "$(openssl rand -hex 16)"
   done)
   printf '%s\n' "$keys" | age -r "$AGE_RECIPIENT" -o .state/pins.age
-  for role in "${roles[@]}"; do token_access "$role" init; done
+  if [[ ${LAB_HSM_SHARED:-0} == 1 ]]; then
+    # Initialize all five partitions inside the HSM in one pass (this also
+    # touches /run/token/.slots-ready, releasing the HSM entrypoint to serve),
+    # then place each role's user PIN into its own container for provisioning.
+    printf '%s\n' "$keys" | podman exec -i lab-hsm bash -c 'source /opt/scripts/hsm.sh; hsm_init_slots'
+    for role in "${roles[@]}"; do hsm_put_pin "$role"; done
+  else
+    for role in "${roles[@]}"; do token_access "$role" init; done
+  fi
+}
+hsm_pin_owner() {
+  case "$1" in ca|kra) echo pkiuser ;; ds) echo dirsrv ;; est|ocsp) echo nobody ;; *) return 64 ;; esac
+}
+hsm_put_pin() {
+  # Shared mode: role containers have no local token db, so place just the
+  # user PIN (owned by the service user) that provisioning scripts log in with.
+  local role=$1 owner
+  owner=$(hsm_pin_owner "$role")
+  printf '%s\n' "$keys" | awk -v n="$role" '$1==n{print $2}' |
+    podman exec -i "lab-$role" bash -c '
+      owner='"$owner"'
+      install -d -m 700 -o "$owner" /run/token
+      read -r pin
+      [[ $pin =~ ^[0-9a-f]{32}$ ]]
+      printf %s "$pin" >/run/token/pin
+      chown "$owner" /run/token/pin'
 }
 token_access() {
   printf '%s\n' "$keys" | awk -v name="$1" '$1 == name {print $2, $3}' |
@@ -26,6 +51,10 @@ start_tokens() {
     keys=$(age -d -i - .state/pins.age)
   else
     keys=$(op read "${AGE_OP_REF:-op://Private/age-private-key/notesPlain}" | age -d -i - .state/pins.age)
+  fi
+  if [[ ${LAB_HSM_SHARED:-0} == 1 ]]; then
+    podman start lab-hsm
+    health hsm
   fi
   for role in ds ca kra ocsp est; do
     if ! podman exec "lab-$role" test -e /run/token/unlocked 2>/dev/null; then unlock "$role"; fi
