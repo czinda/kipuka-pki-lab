@@ -45,7 +45,10 @@ create() {
     fi
     case $role in
       ca|kra) set -- --tmpfs /etc/pki:rw,mode=755 --tmpfs /root:rw,mode=700 "$@" ;;
-      ds) set -- --tmpfs /etc/dirsrv:rw,mode=755 "$@" ;;
+      # Shared mode keeps /etc/dirsrv on a volume (below) so the DS instance
+      # config survives the restarts the start/unlock path performs; embedded
+      # recreates the instance from its local token, so tmpfs is fine there.
+      ds) [[ ${LAB_HSM_SHARED:-0} == 1 ]] || set -- --tmpfs /etc/dirsrv:rw,mode=755 "$@" ;;
     esac
   fi
   podman create --name "lab-$role" --hostname "$host.kipuka.localhost" --pod kipuka-stack --init \
@@ -69,7 +72,9 @@ create() {
 }
 if [[ ${LAB_HSM_SHARED:-0} == 1 ]]; then create_hsm; fi
 dsconfig=(-v stack-ds-config:/etc/dirsrv)
-if [[ $LAB_HSM == 1 ]]; then dsconfig=(); fi
+# Embedded HSM recreates the instance each start, so it drops the config volume;
+# shared HSM keeps it so dse.ldif survives the start/unlock restarts.
+if [[ $LAB_HSM == 1 && ${LAB_HSM_SHARED:-0} == 0 ]]; then dsconfig=(); fi
 create ds ds "${dsconfig[@]}" -v stack-ds-data:/var/lib/dirsrv -v stack-ds-log:/var/log/dirsrv
 for role in ca kra; do
   host=$role
