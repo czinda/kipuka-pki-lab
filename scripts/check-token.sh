@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $LAB_HSM == 1 && -s /run/token/pin && -s /var/lib/token/token.sql ]]
+if [[ ${LAB_HSM_SHARED:-0} == 1 ]]; then
+  # Shared HSM: keys live on the HSM container; role has no local token db.
+  [[ $LAB_HSM == 1 && -s /run/token/pin ]]
+else
+  [[ $LAB_HSM == 1 && -s /run/token/pin && -s /var/lib/token/token.sql ]]
+fi
 python3 /opt/scripts/vault.py verify "$1"
 LAB_PIN=$(cat /run/token/pin)
 export LAB_PIN
