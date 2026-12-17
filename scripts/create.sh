@@ -35,8 +35,11 @@ create() {
     image=localhost/kipuka-lab:kryoptic-11.9.1
     if [[ ${LAB_HSM_SHARED:-0} == 1 ]]; then
       # No local token db; reach the shared HSM over the socket via the proxy.
+      # The sealed service snapshot is still a per-role local file (only the
+      # wrap key lives on the HSM), so the vault volume is mounted as in the
+      # embedded case; without it vault.py seal has no /var/lib/vault to write.
       set -- -e LAB_HSM=1 -e LAB_HSM_SHARED=1 -e LAB_PKCS11_MODULE=/usr/lib64/p11-kit-proxy.so \
-        -v "stack-hsm-sock:/run/hsm" "$@"
+        -v "stack-hsm-sock:/run/hsm" -v "stack-$role-vault:/var/lib/vault" "$@"
     else
       set -- -e LAB_HSM=1 -v "stack-$role-token:/var/lib/token" -v "stack-$role-vault:/var/lib/vault" "$@"
     fi
