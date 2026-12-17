@@ -5,7 +5,10 @@ commit=1ea215340ece3d8c31836519cae3d286ffa1aa53
 repo="${KIPUKA_REPO:-$here/../../kipuka}"
 out="${KIPUKA_OUTPUT:-$here/../.build/kipuka}"
 name="kipuka-builder-$$"
-work="$(mktemp -d /private/tmp/kipuka-build.XXXXXX)"
+# Podman on macOS shares /private/tmp with its VM; elsewhere use /tmp.
+tmproot=/tmp
+if [[ -d /private/tmp ]]; then tmproot=/private/tmp; fi
+work="$(mktemp -d "$tmproot/kipuka-build.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 if ! git -C "$repo" cat-file -e "$commit^{commit}" 2>/dev/null; then
   git clone https://github.com/czinda/kipuka.git "$work/repo"
