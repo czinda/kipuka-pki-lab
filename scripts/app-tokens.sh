@@ -21,7 +21,7 @@ case ${1:-} in
   *) echo "Usage: $0 est|ocsp" >&2; exit 2 ;;
 esac
 
-module=/usr/lib64/pkcs11/libkryoptic_pkcs11.so
+module=${LAB_PKCS11_MODULE:-/usr/lib64/pkcs11/libkryoptic_pkcs11.so}
 test -r "$key"
 test -r "$cert"
 test -r "$config"

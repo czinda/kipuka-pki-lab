@@ -17,7 +17,7 @@ printf %s "$pin" >/run/token/pin
 chown "$owner" /run/token/pin
 token() {
   LAB_PIN=$pin LAB_SO=$so runuser -u "$owner" -- pkcs11-tool \
-    --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so --slot 1 "$@"
+    --module "${LAB_PKCS11_MODULE:-/usr/lib64/pkcs11/libkryoptic_pkcs11.so}" --slot 1 "$@"
 }
 if [[ $2 == init ]]; then
   [[ ! -e /var/lib/token/token.sql ]]
@@ -31,7 +31,8 @@ if [[ $2 == init ]]; then
   token --login --pin env:LAB_PIN --keygen --key-type AES:32 --id fef0 --label lab-wrap \
         --private --sensitive --usage-decrypt | grep 'never extractable'
 else
-  [[ -s /var/lib/token/token.sql ]]
+  # Shared HSM: the role container has no local token db; keys live on the HSM.
+  [[ ${LAB_HSM_SHARED:-0} == 1 ]] || [[ -s /var/lib/token/token.sql ]]
   python3 /opt/scripts/vault.py open "$role"
   if [[ $role == est || $role == ocsp ]]; then touch /run/lab/.ready; fi
   touch /run/token/unlocked

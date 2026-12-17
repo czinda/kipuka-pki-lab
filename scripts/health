@@ -10,5 +10,13 @@ case "$1" in
  ocsp)
     openssl ocsp -issuer "$LDAPTLS_CACERT" -cert /run/lab/responder.pem -url http://ocsp.kipuka.localhost:2560/ocsp -CAfile "$LDAPTLS_CACERT" -timeout 5 -no_nonce | grep >/dev/null ': good'
     ;;
+ hsm)
+    test -S /run/hsm/hsm.sock || exit 1
+    mkdir -p /etc/pkcs11/modules
+    [[ -e /etc/pkcs11/modules/hsm.module ]] || printf 'remote: unix:path=/run/hsm/hsm.sock\n' >/etc/pkcs11/modules/hsm.module
+    # Probe as an unprivileged user, like the roles. Root would also count the
+    # local token files and could connect to a socket the roles cannot use.
+    [[ $(runuser -u nobody -- pkcs11-tool --module /usr/lib64/p11-kit-proxy.so --list-slots 2>/dev/null | grep -c 'token label') -ge 5 ]]
+    ;;
  *) exit 64 ;;
 esac

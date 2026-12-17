@@ -15,7 +15,10 @@ openssl pkcs12 -in /root/.dogtag/pki-tomcat/ca_admin_cert.p12 -clcerts -nokeys -
 openssl pkcs12 -in /root/.dogtag/pki-tomcat/ca_admin_cert.p12 -nocerts -noenc -passin file:client.pw | openssl pkey -out agent.key
 openssl req -new -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout seal.key -out seal.pem -days 365 -subj "/CN=Hoike Lab Bundle Seal" -addext basicConstraints=critical,CA:FALSE -addext keyUsage=critical,digitalSignature
 if [[ ${LAB_HSM:-0} == 1 ]]; then
-  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout responder.key -out server.csr -subj "/CN=Hoike Signing/O=Kipuka Lab"
+  # Order RDNs O then CN: Dogtag renders the subject RFC 2253 (reversed), and the
+  # caOCSPCert profile's subjectNameConstraint anchors on CN= (pattern CN=.*), so
+  # a CN-first -subj becomes "O=...,CN=..." and is rejected. Matches the ds/est line.
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout responder.key -out server.csr -subj "/O=Kipuka Lab/CN=Hoike Signing"
   PROFILE=caOCSPCert python3 /opt/scripts/issue.py
   mv server.pem responder.pem
 fi

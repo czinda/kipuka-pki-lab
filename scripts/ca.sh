@@ -15,6 +15,12 @@ if [[ ${LAB_HSM:-0} == 1 ]]; then
 pki_token_name=LAB-ca
 pki_token_password=$(cat /run/token/pin)
 pki_backup_keys=False"
+    # Shared HSM needs no extra module here: nss-sysinit already injects
+    # p11-kit-proxy, and /etc/pkcs11/modules/hsm.module points it at the remote
+    # socket, so JSS sees the remote LAB-ca exactly as embedded mode sees the
+    # local token. Registering a second module (pki_hsm_modulename) would make
+    # LAB-ca appear twice; JSS then binds the key and the signing context to
+    # different token objects and fails with "Key is not present on this token".
     hsm_system="pki_ca_signing_token=LAB-ca
 pki_ocsp_signing_token=LAB-ca
 pki_audit_signing_token=LAB-ca

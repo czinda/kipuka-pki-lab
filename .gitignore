@@ -7,3 +7,6 @@
 *.age
 __pycache__/
 .state-hsm/
+.state-nethsm/
+.build/nethsm/
+.superpowers/

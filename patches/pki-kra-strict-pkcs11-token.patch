@@ -1,0 +1,91 @@
+diff --git a/base/kra/src/main/java/com/netscape/kra/RecoveryService.java b/base/kra/src/main/java/com/netscape/kra/RecoveryService.java
+index d82e7bf..1111b05 100644
+--- a/base/kra/src/main/java/com/netscape/kra/RecoveryService.java
++++ b/base/kra/src/main/java/com/netscape/kra/RecoveryService.java
+@@ -198,9 +198,12 @@ public class RecoveryService implements IService {
+                     wrapAlg = KeyWrapAlgorithm.RSA_OAEP;
+                 }
+ 
++                // This key decrypts the PKCS #12 passphrase below, so it needs
++                // the decrypt usage. Strict PKCS #11 tokens grant only the
++                // usage requested here.
+                 SymmetricKey unwrappedSessionKey =
+                         CryptoUtil.unwrap(token,  SymmetricKey.AES, 128,
+-                        SymmetricKey.Usage.UNWRAP,
++                        SymmetricKey.Usage.DECRYPT,
+                         transPrivateKey,
+                         transWrappedSessionKey,
+                         wrapAlg);
+diff --git a/base/kra/src/main/java/com/netscape/kra/StorageKeyUnit.java b/base/kra/src/main/java/com/netscape/kra/StorageKeyUnit.java
+index e654c0a..023f32d 100644
+--- a/base/kra/src/main/java/com/netscape/kra/StorageKeyUnit.java
++++ b/base/kra/src/main/java/com/netscape/kra/StorageKeyUnit.java
+@@ -1181,12 +1181,21 @@ public class StorageKeyUnit extends EncryptionUnit implements IStorageKeyUnit {
+             usages[1] = SymmetricKey.Usage.UNWRAP;
+ 
+             // (1) generate session key
+-            SymmetricKey sk = CryptoUtil.generateKey(
+-                    token,
+-                    params.getSkKeyGenAlgorithm(),
+-                    params.getSkLength(),
+-                    usages,
+-                    true);
++            // The session key is itself wrapped by the storage key in step
++            // (3), so it must be extractable. Ask for that explicitly rather
++            // than relying on the token default: strict PKCS #11 tokens
++            // generate unextractable keys and fail with CKR_KEY_UNEXTRACTABLE.
++            org.mozilla.jss.crypto.KeyGenAlgorithm skAlg = params.getSkKeyGenAlgorithm();
++            KeyGenerator skGen = token.getKeyGenerator(skAlg);
++            skGen.setKeyUsages(usages);
++            skGen.temporaryKeys(true);
++            skGen.extractableKeys(true);
++            if (skAlg == org.mozilla.jss.crypto.KeyGenAlgorithm.AES
++                    || skAlg == org.mozilla.jss.crypto.KeyGenAlgorithm.RC4
++                    || skAlg == org.mozilla.jss.crypto.KeyGenAlgorithm.RC2) {
++                skGen.initialize(params.getSkLength());
++            }
++            SymmetricKey sk = skGen.generate();
+ 
+             // (2) wrap private key with session key
+             // KeyWrapper wrapper = internalToken.getKeyWrapper(
+@@ -1308,13 +1317,32 @@ public class StorageKeyUnit extends EncryptionUnit implements IStorageKeyUnit {
+         SymmetricKey sk = unwrap_session_key(token, session, SymmetricKey.Usage.UNWRAP, params);
+ 
+         // (2) unwrap the private key
+-        return CryptoUtil.unwrap(
+-                token,
+-                pubKey,
+-                temporary,
+-                sk,
+-                pri,
+-                params.getPayloadWrapAlgorithm(),
+-                params.getPayloadWrappingIV());
++        if (!temporary) {
++            return CryptoUtil.unwrap(
++                    token,
++                    pubKey,
++                    temporary,
++                    sk,
++                    pri,
++                    params.getPayloadWrapAlgorithm(),
++                    params.getPayloadWrappingIV());
++        }
++
++        // A temporary key is recovered only to be wrapped out again (into a
++        // PKCS #12 or for a token), so it must be extractable. Ask for that
++        // explicitly: strict PKCS #11 tokens default to unextractable.
++        KeyWrapper wrapper = token.getKeyWrapper(params.getPayloadWrapAlgorithm());
++        wrapper.initUnwrap(sk, params.getPayloadWrappingIV());
++
++        PrivateKey.Type keyType = null;
++        if (pubKey.getAlgorithm().equalsIgnoreCase("RSA")) {
++            keyType = PrivateKey.RSA;
++        } else if (pubKey.getAlgorithm().equalsIgnoreCase("DSA")) {
++            keyType = PrivateKey.DSA;
++        } else if (pubKey.getAlgorithm().equalsIgnoreCase("EC")) {
++            keyType = PrivateKey.EC;
++        }
++
++        return wrapper.unwrapTemporaryPrivate(pri, keyType, pubKey, true);
+     }
+ }

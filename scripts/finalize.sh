@@ -35,6 +35,30 @@ for role in ca kra; do
     -e 's/^internaldb.ldapconn.secureConn=.*/internaldb.ldapconn.secureConn=true/' "/etc/pki/pki-tomcat/$role/CS.cfg"
 done
 if [[ $LAB_HSM == 1 ]]; then
+  # Kryoptic is a strict PKCS #11 token: no deprecated mechanisms, and a key
+  # gets only the attributes its template asks for. Dogtag's KRA defaults
+  # assume NSS softoken leniency, so server-side keygen needs three settings
+  # here plus the code patches in patches/ (see patches/README.md). They are
+  # written to disk before the snapshot below, so the stop/unlock restart
+  # reloads them. Guarded on LAB_HSM: the plain softoken stack is untouched.
+  #
+  # (1) Kryoptic has CKM_AES_KEY_WRAP_KWP but not the deprecated
+  #     CKM_AES_KEY_WRAP_PAD behind Dogtag's default "AES KeyWrap/Padding"
+  #     (CKR_MECHANISM_INVALID). Use the KWP variant for the storage wrap.
+  podman exec lab-kra sed -i \
+    's#^kra.storageUnit.wrapping.1.payloadWrapAlgorithm=.*#kra.storageUnit.wrapping.1.payloadWrapAlgorithm=AES KeyWrap/Wrapped#' \
+    /etc/pki/pki-tomcat/kra/CS.cfg
+  # (2) The key pair generated for the client must be wrapped off the token
+  #     for archival, so it has to be extractable (CKR_KEY_UNEXTRACTABLE
+  #     otherwise). It stays sensitive: it can be wrapped out, never read.
+  # (3) The legacy PKCS #12 path encrypts with 3DES, which Kryoptic lacks.
+  #     Use the PBES2/AES path instead.
+  podman exec lab-kra bash -ec '
+    cf=/etc/pki/pki-tomcat/kra/CS.cfg
+    grep -q "^kra.keygen.extractablePairs=" "$cf" ||
+      printf "kra.keygen.temporaryPairs=true\nkra.keygen.sensitivePairs=true\nkra.keygen.extractablePairs=true\n" >>"$cf"
+    grep -q "^kra.legacyPKCS12=" "$cf" || printf "kra.legacyPKCS12=false\n" >>"$cf"
+    grep -q "^kra.storageUnit.wrapping.1.payloadWrapAlgorithm=AES KeyWrap/Wrapped$" "$cf"'
   snapshot ca
   snapshot kra
 fi
