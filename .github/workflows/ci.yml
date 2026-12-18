@@ -73,6 +73,9 @@ jobs:
           echo "AGE_RECIPIENT=$(age-keygen -y "$RUNNER_TEMP/identity.txt")" >> "$GITHUB_ENV"
 
       - name: Provision
+        env:
+          # build-hoike/build.sh fetches its source with the GitHub CLI.
+          GH_TOKEN: ${{ github.token }}
         run: ./lab --${{ matrix.variant }} up
 
       - name: Token and vault checks
