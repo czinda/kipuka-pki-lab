@@ -3,7 +3,8 @@ set -euo pipefail
 umask 077
 health() {
   for _ in {1..80}; do
-    if podman healthcheck run "lab-$1" >/dev/null 2>&1; then echo "lab-$1 ready"; return 0; fi
+    # healthcheck run drains stdin, which would eat an identity piped to `start --identity-stdin`.
+    if podman healthcheck run "lab-$1" </dev/null >/dev/null 2>&1; then echo "lab-$1 ready"; return 0; fi
     if [[ $(podman inspect -f '{{.State.Running}}' "lab-$1") != true ]]; then break; fi
     sleep 1
   done
