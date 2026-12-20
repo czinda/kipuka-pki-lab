@@ -17,7 +17,13 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir "$work/src"
-gh api "repos/czinda/hoike/tarball/$commit" > "$work/source.tar.gz"
+# The source repository is public: use the GitHub CLI when it is logged in,
+# otherwise fetch the same tarball anonymously.
+if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+    gh api "repos/czinda/hoike/tarball/$commit" > "$work/source.tar.gz"
+else
+    curl -fsSL --retry 3 -o "$work/source.tar.gz" "https://codeload.github.com/czinda/hoike/tar.gz/$commit"
+fi
 tar -xzf "$work/source.tar.gz" --strip-components=1 -C "$work/src"
 (cd "$work/src" && patch -p1 < "$here/revoked-on.patch")
 cat > "$work/Containerfile" <<'CONTAINERFILE'
@@ -37,7 +43,8 @@ ENV CARGO_BUILD_JOBS=3
 RUN cargo test --locked -p hoike-sign --features dogtag-sync revoked_on_is_normalized_to_unix_seconds
 RUN cargo build --release --locked --features tls,metrics,pkcs11,dogtag-sync,embed-webui && strip target/release/hoike
 CONTAINERFILE
-podman build --platform linux/arm64 --iidfile "$work/image-id" -f "$work/Containerfile" "$work"
+# Build for the host's own architecture, which is what the stack images use.
+podman build --iidfile "$work/image-id" -f "$work/Containerfile" "$work"
 container="$(podman create --entrypoint /bin/true "$(cat "$work/image-id")")"
 podman cp "$container:/build/target/release/hoike" "$work/hoike"
 install -m 755 "$work/hoike" "$output"
