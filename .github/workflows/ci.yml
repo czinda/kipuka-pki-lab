@@ -44,8 +44,8 @@ jobs:
           fi
 
   # Provisions a whole stack from nothing and runs the lab's own checks.
-  # The HSM image is built from patched JSS and Dogtag sources, so this is
-  # also the only test of patches/.
+  # The HSM image is built from patched JSS and Dogtag sources, so the HSM
+  # variants are also the only test of patches/.
   stack:
     name: Stack (${{ matrix.variant }})
     needs: lint
@@ -55,7 +55,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [kryoptic, nethsm]
+        include:
+          - variant: plain
+            flag: ""
+          - variant: kryoptic
+            flag: --kryoptic
+          - variant: nethsm
+            flag: --nethsm
     steps:
       - uses: actions/checkout@v4
 
@@ -76,19 +82,33 @@ jobs:
         env:
           # build-hoike/build.sh fetches its source with the GitHub CLI.
           GH_TOKEN: ${{ github.token }}
-        run: ./lab --${{ matrix.variant }} up
+        run: ./lab ${{ matrix.flag }} up
 
       - name: Token and vault checks
-        run: ./lab --${{ matrix.variant }} tokens
+        if: matrix.variant != 'plain'
+        run: ./lab ${{ matrix.flag }} tokens
 
       - name: Server-side key generation with KRA archival
-        run: ./lab --${{ matrix.variant }} keygen
+        run: ./lab ${{ matrix.flag }} keygen
 
       - name: Status
-        run: ./lab --${{ matrix.variant }} status
+        run: ./lab ${{ matrix.flag }} status
 
       - name: Revocation through OCSP
-        run: ./lab --${{ matrix.variant }} revocation
+        run: ./lab ${{ matrix.flag }} revocation
+
+      # Each variant reads the identity at a different point in `start`, and
+      # anything that runs first can drain stdin. The plain stack once lost
+      # the key that way, so every variant unlocks from stdin here.
+      - name: Stop the stack and unlock it from stdin
+        run: |
+          ./lab ${{ matrix.flag }} stop
+          ./lab ${{ matrix.flag }} start --identity-stdin < "$RUNNER_TEMP/identity.txt"
+          ./lab ${{ matrix.flag }} keygen
+
+      - name: Token and vault checks after the unlock
+        if: matrix.variant != 'plain'
+        run: ./lab ${{ matrix.flag }} tokens
 
       - name: Restart the shared HSM
         if: matrix.variant == 'nethsm'
