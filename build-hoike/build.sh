@@ -7,7 +7,11 @@ if [[ $# != 1 || -z ${1:-} ]]; then
 fi
 output="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-commit=97d6b508673d2cc9f9568b61aa20dfa29f152d4c
+# HOIKE_COMMIT and HOIKE_PATCH=none let the post-quantum stacks build a later
+# commit that already carries the fix.
+commit=${HOIKE_COMMIT:-97d6b508673d2cc9f9568b61aa20dfa29f152d4c}
+patched=1
+if [[ ${HOIKE_PATCH:-} == none ]]; then patched=0; fi
 work="$(mktemp -d)"
 container=""
 cleanup() {
@@ -25,8 +29,12 @@ else
     curl -fsSL --retry 3 -o "$work/source.tar.gz" "https://codeload.github.com/czinda/hoike/tar.gz/$commit"
 fi
 tar -xzf "$work/source.tar.gz" --strip-components=1 -C "$work/src"
-(cd "$work/src" && patch -p1 < "$here/revoked-on.patch")
-cat > "$work/Containerfile" <<'CONTAINERFILE'
+regression=""
+if [[ $patched == 1 ]]; then
+    (cd "$work/src" && patch -p1 < "$here/revoked-on.patch")
+    regression="RUN cargo test --locked -p hoike-sign --features dogtag-sync revoked_on_is_normalized_to_unix_seconds"
+fi
+cat > "$work/Containerfile" <<CONTAINERFILE
 FROM docker.io/library/node:24-bookworm-slim AS webui
 WORKDIR /webui
 COPY src/webui/package.json src/webui/package-lock.json ./
@@ -40,7 +48,7 @@ WORKDIR /build
 COPY src/ ./
 COPY --from=webui /webui/dist ./webui/dist
 ENV CARGO_BUILD_JOBS=3
-RUN cargo test --locked -p hoike-sign --features dogtag-sync revoked_on_is_normalized_to_unix_seconds
+$regression
 RUN cargo build --release --locked --features tls,metrics,pkcs11,dogtag-sync,embed-webui && strip target/release/hoike
 CONTAINERFILE
 # Build for the host's own architecture, which is what the stack images use.

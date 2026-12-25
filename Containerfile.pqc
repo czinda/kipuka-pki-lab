@@ -1,0 +1,25 @@
+# Post-quantum image: Dogtag 11.10.1 with Kryoptic. There is no post-quantum
+# software-token stack, so the base and the HSM image are one.
+#
+# No JSS or Dogtag patch is applied: 11.10.1 installs a CA and KRA with ML-DSA
+# and ML-KEM keys on a strict PKCS #11 token as shipped. The patches in
+# patches/ serve server-side key generation, which these stacks do not have.
+FROM quay.io/fedora/fedora:45
+RUN dnf -y --setopt=install_weak_deps=False install \
+      dogtag-pki-ca-11.10.1 dogtag-pki-kra-11.10.1 dogtag-pki-tools-11.10.1 \
+      dogtag-pki-server-11.10.1 python3-dogtag-pki-11.10.1 \
+      389-ds-base openldap-clients openssl nss-tools procps-ng krb5-libs tar \
+      kryoptic opensc && dnf clean all
+# NSS offers the hybrid group X25519MLKEM768 and, by default, classical curves
+# beside it. Remove the classical ones so that every NSS TLS server here
+# (Dogtag, 389-DS) refuses a classical-only handshake.
+RUN sed -i -e 's/:CURVE25519//' -e 's/:SECP256R1//' -e 's/:SECP384R1//' -e 's/:SECP521R1//' \
+      /etc/crypto-policies/back-ends/nss.config
+ENV KRYOPTIC_CONF=/etc/kryoptic-lab.conf
+RUN printf '%s\n' '[[slots]]' 'slot = 1' 'dbtype = "sqlite"' 'dbargs = "/var/lib/token/token.sql"' >/etc/kryoptic-lab.conf
+# A wrong image must fail to build.
+RUN set -eu; \
+    test "$(rpm -q dogtag-pki-ca dogtag-pki-kra | grep -c '11\.10\.1')" = 2; \
+    test -e /usr/share/pki/server/examples/installation/kra-pqc.cfg; \
+    ! grep -E 'CURVE25519|SECP(256|384|521)R1' /etc/crypto-policies/back-ends/nss.config; \
+    grep -q mlkem768x25519 /etc/crypto-policies/back-ends/nss.config

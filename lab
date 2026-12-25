@@ -7,6 +7,15 @@ export LAB_PQC=0
 # HSM images carry a checksum of patches/ and their Containerfile as a label,
 # so an image built from older patches (or none) is rebuilt.
 hsm_patch_id() { cat patches/*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
+# The post-quantum images carry a checksum of their own Containerfiles.
+pqc_image_id() { cat Containerfile.pqc Containerfile.nethsm | cksum | cut -d' ' -f1; }
+pqc_image_current() {
+  [[ $(podman image inspect --format '{{index .Labels "kipuka.pqc-image"}}' "$1" 2>/dev/null) == "$(pqc_image_id)" ]]
+}
+# Post-quantum builds of kipuka and hoike. Empty until those projects carry the
+# changes the stacks need (see docs/superpowers/plans/2026-12-25-pqc-hsm-variant.md).
+PQC_KIPUKA_COMMIT=""
+PQC_HOIKE_COMMIT=""
 hsm_image_current() {
   [[ $(podman image inspect --format '{{index .Labels "kipuka.hsm-patches"}}' "$1" 2>/dev/null) == "$(hsm_patch_id)" ]]
 }
@@ -33,6 +42,25 @@ if [[ $pqc == 1 ]]; then
     pqc_key=nethsm-pqc pqc_state=.state-nethsm-pqc pqc_entry=--rendered-nethsm-pqc
   fi
   mkdir -p "$pqc_state" .build
+  if [[ ${1:-} == up || ${1:-} == build ]]; then
+    if ! pqc_image_current localhost/kipuka-lab:kryoptic-11.10.1; then
+      podman build --label "kipuka.pqc-image=$(pqc_image_id)" -t localhost/kipuka-lab:kryoptic-11.10.1 -f Containerfile.pqc .
+    fi
+    if [[ $variant == nethsm ]] && ! pqc_image_current localhost/kipuka-lab:nethsm-11.10.1; then
+      podman build --label "kipuka.pqc-image=$(pqc_image_id)" --build-arg BASE=localhost/kipuka-lab:kryoptic-11.10.1 \
+        -t localhost/kipuka-lab:nethsm-11.10.1 -f Containerfile.nethsm .
+    fi
+    if [[ -z $PQC_KIPUKA_COMMIT ]]; then
+      echo "No post-quantum kipuka build is pinned yet; skipping .build/kipuka-pqc" >&2
+    elif [[ ! -x .build/kipuka-pqc ]]; then
+      KIPUKA_COMMIT=$PQC_KIPUKA_COMMIT KIPUKA_PATCH=none KIPUKA_OUTPUT=$PWD/.build/kipuka-pqc bash build-kipuka/build.sh
+    fi
+    if [[ -z $PQC_HOIKE_COMMIT ]]; then
+      echo "No post-quantum hoike build is pinned yet; skipping .build/hoike-pqc" >&2
+    elif [[ ! -x .build/hoike-pqc ]]; then
+      HOIKE_COMMIT=$PQC_HOIKE_COMMIT HOIKE_PATCH=none bash build-hoike/build.sh "$PWD/.build/hoike-pqc"
+    fi
+  fi
   python3 scripts/render.py "$pqc_key"
   if [[ ${1:-} == build ]]; then exit 0; fi
   cd ".build/$pqc_key"
