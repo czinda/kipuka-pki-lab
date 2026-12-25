@@ -1,7 +1,7 @@
 # Post-quantum option for the HSM stacks: design
 
 Date: 2026-12-24
-Status: draft, awaiting approval
+Status: approved by the owner 2026-12-24; spike run and key-archival decision made 2026-12-25
 
 Items marked **(call)** were decided by the author of this document, not by the
 owner. Everything else was decided by the owner in conversation or was measured
@@ -18,7 +18,8 @@ and TLS handshake and fails on anything RSA, EC or classical Diffie-Hellman.
 
 - A `--pqc` option that combines with `--kryoptic` (embedded HSM) and
   `--nethsm` (shared HSM).
-- The existing checks pass on both: `status`, `keygen`, `revocation`, `tokens`.
+- The existing checks pass on both: `status`, `revocation`, `tokens`. `keygen`
+  is left out (open question 4); an `enroll` check takes its place.
 - A new check, `pqc`, that proves there are no classical keys (see below).
 - The three existing stacks keep their behavior and can run beside the new
   ones.
@@ -136,7 +137,7 @@ argument instead of being copied **(call)**.
 | KRA transport and storage | ML-KEM-768 |
 | TLS server certificates: CA, KRA, directory server, kipuka | ML-DSA-65 |
 | hoike responder key and bundle seal | ML-DSA-65 |
-| Certificates issued by the checks (probe, server-side keygen) | ML-DSA-65 |
+| Certificates issued by the checks (enrollment and revocation probes) | ML-DSA-65 |
 | TLS key exchange | ML-KEM-768; see below |
 
 One parameter set per family keeps the audit simple **(call)**. Symmetric
@@ -328,21 +329,14 @@ Nothing was built, so each is a sized estimate, not a measurement.
    are signed. The draft adds no TLS to hoike.
 3. **Hybrid key exchange.** The draft accepts `X25519MLKEM768` where pure
    ML-KEM is not available, and reports it.
-4. **Key archival (new, from the spike).** Server-side key generation with KRA
-   archival cannot be post-quantum on this stack today. Three ways forward:
-   - **A. Leave it out.** The PQC stacks drop the `keygen` check. Clients
-     generate their own ML-DSA keys and enroll through EST. The KRA is
-     installed with ML-KEM keys on the HSM and the `pqc` check reports that
-     archival is unavailable. No new code for this.
-   - **B. kipuka generates the key.** kipuka creates the ML-DSA key, enrolls it
-     with Dogtag and returns it (about 100 to 200 lines in kipuka). EST
-     `serverkeygen` works and is checked; nothing is archived, and the
-     subscriber's key passes through kipuka's memory, off the HSM.
-     **Recommended (call):** it keeps the EST feature the lab exists to show,
-     and the gap that remains is stated instead of hidden.
-   - **C. Build it upstream.** ML-DSA server-side generation and archival in
-     Dogtag's CA and KRA, plus ML-KEM or ML-DSA private-key unwrap in Kryoptic.
-     Large, in two projects the lab does not own; the PQC stacks wait on it.
+4. **Key archival (from the spike).** Answered: leave it out. The PQC stacks
+   have no `keygen` check and `./lab <variant> --pqc keygen` is refused with a
+   message that says why. Clients generate their own ML-DSA keys and enroll
+   through EST; an `enroll` check proves that path. The KRA is still installed
+   with ML-KEM-768 transport and storage keys on the HSM, and the `pqc` check
+   reports "key archival: unavailable" with the three reasons above instead of
+   passing silently. kipuka generating the key itself, and building archival
+   upstream in Dogtag and Kryoptic, were both declined for now.
 
 ## Order of work
 
