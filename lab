@@ -114,6 +114,8 @@ fi
 source scripts/lib.sh
 mkdir -p .state .build
 build() {
+  # The post-quantum images and binaries are built before rendering.
+  if [[ $LAB_PQC == 1 ]]; then return; fi
   if ! podman image exists localhost/kipuka-lab:fedora45-11.9.1; then
     podman build -t localhost/kipuka-lab:fedora45-11.9.1 -f Containerfile .
   fi
@@ -134,6 +136,7 @@ provision() {
   if [[ $LAB_HSM == 0 ]]; then seal ds.pw admin.pw reader.pw client.pw; fi
   bash scripts/provision-kra.sh
   health kra
+  if [[ $LAB_PQC == 1 ]]; then (source scripts/finalize-pqc.sh); return; fi
   podman cp .build/kipuka lab-est:/usr/local/bin/kipuka
   podman cp .build/hoike lab-ocsp:/usr/local/bin/hoike
   podman cp config/kipuka.toml lab-est:/etc/kipuka.toml

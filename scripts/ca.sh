@@ -7,9 +7,26 @@ trap "unlink /run/lab/ca.cfg" EXIT
 hsm_defaults=""
 hsm_system=""
 ocsp_nickname=hoike_signing
+key_settings="pki_ocsp_signing_key_type=ecc
+pki_ocsp_signing_key_algorithm=SHA256withEC
+pki_ocsp_signing_key_size=nistp256
+pki_ocsp_signing_signing_algorithm=SHA256withEC"
+if [[ ${LAB_PQC:-0} == 1 ]]; then
+    # Every system key is ML-DSA-65. The administrator is not set up by the
+    # installer, which would put that key in a file (see admin-pqc.sh).
+    key_settings="pki_admin_setup=False"
+    for tag in ca_signing ocsp_signing audit_signing sslserver subsystem; do
+        key_settings="$key_settings
+pki_${tag}_key_type=mldsa
+pki_${tag}_key_algorithm=ML-DSA-65
+pki_${tag}_key_size=65
+pki_${tag}_signing_algorithm=ML-DSA-65"
+    done
+fi
 if [[ ${LAB_HSM:-0} == 1 ]]; then
     export KRYOPTIC_CONF=/etc/kryoptic-lab.conf
-    python3 /opt/scripts/trust.py
+    # Dogtag 11.10.1 sets the trust flags itself.
+    if [[ ${LAB_PQC:-0} == 0 ]]; then python3 /opt/scripts/trust.py; fi
     [[ -s /run/token/pin ]] || { echo "Missing token PIN" >&2; exit 1; }
     hsm_defaults="pki_hsm_enable=True
 pki_token_name=LAB-ca
@@ -57,10 +74,7 @@ pki_ca_signing_nickname=ca_signing
 pki_ca_signing_subject_dn=CN=Kipuka Fedora Lab CA,O=Kipuka Lab
 pki_ocsp_signing_nickname=$ocsp_nickname
 pki_ocsp_signing_subject_dn=CN=Hoike OCSP Responder,O=Kipuka Lab
-pki_ocsp_signing_key_type=ecc
-pki_ocsp_signing_key_algorithm=SHA256withEC
-pki_ocsp_signing_key_size=nistp256
-pki_ocsp_signing_signing_algorithm=SHA256withEC
+$key_settings
 pki_sslserver_subject_dn=CN=pki.kipuka.localhost,O=Kipuka Lab
 $hsm_system
 EOF
@@ -69,7 +83,13 @@ pkispawn -s CA -f /run/lab/ca.cfg
 sed -i -e 's/^ca.ocsp=true$/ca.ocsp=false/' -e 's|^ca.Policy.rule.AuthInfoAccessExt.ad0_location=.*|ca.Policy.rule.AuthInfoAccessExt.ad0_location=http://ocsp.kipuka.localhost:2560/ocsp|' /etc/pki/pki-tomcat/ca/CS.cfg
 certutil -L -d /var/lib/pki/pki-tomcat/alias -n ca_signing -a > ca.pem
 cp ca.pem /opt/lab-ca.pem
-cp /root/.dogtag/pki-tomcat/ca_admin.cert .
+if [[ ${LAB_PQC:-0} == 1 ]]; then
+  bash /opt/scripts/admin-pqc.sh
+  cp admin.pem ca_admin.cert
+  bash /opt/scripts/profile-pqc.sh
+else
+  cp /root/.dogtag/pki-tomcat/ca_admin.cert .
+fi
 if [[ ${LAB_HSM:-0} == 1 ]]; then
   echo "KRYOPTIC_CONF=/etc/kryoptic-lab.conf" >> /etc/pki/pki-tomcat/tomcat.conf
   python3 /opt/scripts/vault.py seal "$(basename "$0" .sh)"
