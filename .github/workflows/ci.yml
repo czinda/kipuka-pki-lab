@@ -38,7 +38,8 @@ jobs:
           trees=".build/kryoptic .build/nethsm .build/kryoptic-pqc .build/nethsm-pqc"
           for t in $trees; do bash -n "$t/lab"; done
           # Rendered trees must not keep plain-stack names.
-          if grep -rnP '\blab-(ds|ca|kra|est|ocsp|hsm)\b(?!\.pem)|\bkipuka-stack\b' \
+          # A podman command that still says lab-$role would act on the plain stack.
+          if grep -rnP '\blab-(ds|ca|kra|est|ocsp|hsm)\b(?!\.pem)|\bkipuka-stack\b|podman[^|;]*[" ]lab-\$' \
               $(for t in $trees; do echo "$t/lab" "$t/scripts"; done); then
             echo "Plain-stack names survived rendering" >&2
             exit 1

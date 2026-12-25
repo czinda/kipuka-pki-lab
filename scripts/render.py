@@ -38,7 +38,7 @@ VARIANTS = {
 
 REWRITE_SCRIPTS = {"lab", "create.sh", "lib.sh", "kryoptic.sh", "finalize.sh",
                    "keygen.sh", "provision-ca.sh", "provision-kra.sh", "hsm.sh",
-                   "pqc.sh", "enroll.sh"}
+                   "pqc.sh", "enroll.sh", "finalize-pqc.sh"}
 
 
 def render(target_dir, prefix, pod, volprefix, ports, state_link, version):

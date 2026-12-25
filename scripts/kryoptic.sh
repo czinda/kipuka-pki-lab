@@ -57,6 +57,13 @@ start_tokens() {
     health hsm
   fi
   for role in ds ca kra ocsp est; do
+    # A post-quantum stack has no EST or OCSP until builds of kipuka and
+    # hoike that keep their keys on the token are pinned.
+    if [[ ${LAB_PQC:-0} == 1 && ( $role == ocsp || $role == est ) ]] &&
+       [[ ! -x .build/kipuka-pqc || ! -x .build/hoike-pqc ]]; then
+      echo "lab-$role is not provisioned on this stack" >&2
+      continue
+    fi
     if ! podman exec "lab-$role" test -e /run/token/unlocked 2>/dev/null; then unlock "$role"; fi
     health "$role"
   done
