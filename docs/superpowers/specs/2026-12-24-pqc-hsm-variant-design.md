@@ -244,13 +244,105 @@ hoike that the lab builds from. If an item has no fix in reach, the owner is
 asked before the plan narrows the scope; the anti-goal forbids narrowing it
 silently.
 
+## Spike results (2026-12-25)
+
+Run in one throwaway container on Fedora 45 (aarch64): Dogtag 11.10.1, JSS
+5.10.1, NSS 3.135, Kryoptic 1.5.5, 389-DS 3.3.1, OpenSSL 4.0.4, p11-kit
+0.26.6. No lab patch was applied. Numbers match the list above.
+
+| # | Result | Evidence |
+|---|---|---|
+| 1 | **Works, unpatched.** | CA and KRA installed with every system key on Kryoptic: ML-DSA-65 signing keys, ML-KEM-768 transport and storage keys, all `never extractable`. The 11.9.1 trust-flag workaround (`scripts/trust.py`) was not needed. |
+| 2 | **Works.** | An ML-DSA-65 client certificate authenticated to the CA REST API from an OpenSSL client (HTTP 200; 401 without it) and from the NSS `pki` client. |
+| 3 | **Works.** | `ns-slapd` served LDAPS with an ML-DSA-65 certificate. OpenSSL clients and the CA and KRA (JSS) connected; the directory logged `TLS1.3 ... [PQC]`. hoike is covered under 7. |
+| 4 | **Blocked. See below.** | No path archives a post-quantum key on Kryoptic today. |
+| 6 | **Configuration only.** | `caServerCert` and `caOCSPCert` reject ML-DSA requests. 11.10.1 ships `caMLDSAServerCert`, `caMLDSAUserCert` and `caMLKEMUserCert`; a responder profile cloned from `caOCSPCert` with `keyType=MLDSA` issued an ML-DSA-65 responder certificate. The image's Python `cryptography` (50.0.0) has ML-DSA. |
+| 8 (directory) | **Works.** | `ns-slapd` started and served LDAPS with its ML-DSA-65 key on a Kryoptic token and no key in its software token. It needs `nsSSLToken` set to the token label, the token PIN in the instance's `pin.txt`, and `KRYOPTIC_CONF` in its environment. Attribute encryption logs errors (it wants an RSA key to wrap with) but is unused by Dogtag. |
+| 9 | **Works.** | With the CA and KRA reaching Kryoptic only through `p11-kit server`, TLS signing used `CKM_ML_DSA` and `C_DecapsulateKey` with `CKM_ML_KEM` returned `CKR_OK`. |
+
+TLS key exchange: NSS negotiates `X25519MLKEM768` and rejects pure
+`MLKEM768` (handshake failure), so hybrid is the only post-quantum exchange
+available on the Dogtag and directory side. By default it also accepts a
+classical `X25519` group when a client offers only that. Removing
+`CURVE25519` and the `SECP*` curves from the image's NSS policy
+(`/etc/crypto-policies/back-ends/nss.config`) closed that: classical-only
+handshakes then failed and `X25519MLKEM768` still worked. The PQC images
+carry that policy, and the `pqc` check proves a classical-only handshake is
+refused.
+
+### Item 4: key archival is the blocker
+
+Three separate gaps, found in this order:
+
+1. **Dogtag has no post-quantum server-side key generation.** In 11.10.1 and
+   on upstream `master` (2026-12-23), `ServerKeygenUserKeyDefault` (CA) throws
+   on any key type but RSA and EC, and the KRA's `generateKeyPair` accepts only
+   RSA, EC and DSA. EST `serverkeygen` cannot return an ML-DSA key.
+2. **The KRA archives ML-KEM keys only.** A client-generated ML-DSA key sent
+   for archival is refused: `Unknown private key type`. Passphrase archival
+   through the `pki` client is refused too with an ML-KEM transport key.
+3. **Kryoptic 1.5.5 cannot unwrap an ML-KEM private key.** Archiving a
+   client-generated ML-KEM-768 key, the one case upstream supports and tests
+   (on the NSS software token), gets as far as `C_DecapsulateKey = CKR_OK` and
+   then fails at `C_UnwrapKey` with `CKM_AES_KEY_WRAP_KWP`:
+   `CKR_FUNCTION_NOT_SUPPORTED`. Dogtag's software fallback
+   (`kra.allowEncDecrypt.archival`) is documented as unsupported for ML-KEM.
+
+So the PQC KRA installs and runs on the HSM but cannot archive or recover any
+key there. The lab's `keygen` check, EST server-side key generation with KRA
+archival, has no post-quantum equivalent without new code in Dogtag (CA and
+KRA) and a change in Kryoptic or a way round its unwrap limit. This is an
+owner decision, not a builder call.
+
+### Items 5, 7 and 8: kipuka and hoike
+
+These come from reading each project's `main` branch, not from running it.
+Nothing was built, so each is a sized estimate, not a measurement.
+
+**hoike** (`main` is 107 commits past the lab's pin):
+
+| Need | State | Size |
+|---|---|---|
+| ML-DSA responses over PKCS #11 with live nonces (7) | Supported; the old restriction is gone. Not yet run against Kryoptic. | Move the pin |
+| `build-hoike/revoked-on.patch` | Already upstream; drop it with the pin move | None |
+| LDAPS to an ML-DSA directory (7) | rustls with aws-lc-rs verifies ML-DSA and prefers `X25519MLKEM768`; `ca_cert` must be set | Configuration |
+| Seal key on a token (8) | File only today; most plumbing exists | Medium, about 100 to 250 lines |
+| Defaults | `sig_alg` defaults to ECDSA P-256; gossip and audit-checkpoint keys are Ed25519 files | Set `ml-dsa-65`; keep both features off |
+
+**kipuka** (`main` is the commit the lab pins):
+
+| Need | State | Size |
+|---|---|---|
+| Serve TLS with ML-DSA and ML-KEM (5) | Uses the `ring` provider, which has neither. Switch to `rustls-native-ossl`, TLS 1.3 only, groups limited to `X25519MLKEM768` | Medium |
+| TLS server key on a token (5) | PKCS #11 signer is RSA and ECDSA only; the ML-DSA mechanism is already used elsewhere | Small, about 60 to 100 lines |
+| Agent key on a token (8) | Dogtag client loads the agent key from a file only. Needs a rustls client over the PKCS #11 signer | Medium, about 150 to 350 lines |
+| `skip_mtls` | Exists because older NSS could not validate ML-DSA client chains. Item 2 shows 11.10.1 can, so the stack runs without it | None |
+| EST enroll with an ML-DSA request (6) | Accepted by reading; profile is one configurable setting | Configuration |
+| EST `serverkeygen` with ML-DSA | Rejected with HTTP 400 on the Dogtag path, and Dogtag could not serve it anyway (item 4) | See the open question |
+
 ## Open questions for the owner
 
-1. **File keys.** Answered: every private key is on the HSM.
+1. **File keys.** Answered: every private key is on the HSM. The spike shows
+   the directory server's key can be too.
 2. **OCSP transport.** OCSP stays plain HTTP, as is normal for OCSP; responses
    are signed. The draft adds no TLS to hoike.
 3. **Hybrid key exchange.** The draft accepts `X25519MLKEM768` where pure
    ML-KEM is not available, and reports it.
+4. **Key archival (new, from the spike).** Server-side key generation with KRA
+   archival cannot be post-quantum on this stack today. Three ways forward:
+   - **A. Leave it out.** The PQC stacks drop the `keygen` check. Clients
+     generate their own ML-DSA keys and enroll through EST. The KRA is
+     installed with ML-KEM keys on the HSM and the `pqc` check reports that
+     archival is unavailable. No new code for this.
+   - **B. kipuka generates the key.** kipuka creates the ML-DSA key, enrolls it
+     with Dogtag and returns it (about 100 to 200 lines in kipuka). EST
+     `serverkeygen` works and is checked; nothing is archived, and the
+     subscriber's key passes through kipuka's memory, off the HSM.
+     **Recommended (call):** it keeps the EST feature the lab exists to show,
+     and the gap that remains is stated instead of hidden.
+   - **C. Build it upstream.** ML-DSA server-side generation and archival in
+     Dogtag's CA and KRA, plus ML-KEM or ML-DSA private-key unwrap in Kryoptic.
+     Large, in two projects the lab does not own; the PQC stacks wait on it.
 
 ## Order of work
 
