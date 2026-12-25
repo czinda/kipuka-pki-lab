@@ -151,15 +151,25 @@ check.
 
 ### Where keys live
 
-Dogtag's CA and KRA keys, kipuka's TLS key and hoike's responder key are on
-their Kryoptic token or partition, as on the classical HSM stacks. The
-directory server's TLS key stays in its NSS software token, sealed in the
-vault, because `ns-slapd` exits at TLS start with its key on Kryoptic.
+Every private key in a post-quantum stack is generated on, and never leaves,
+its Kryoptic token or partition. Decided by the owner. That covers what the
+classical HSM stacks already keep there (Dogtag's CA and KRA keys, kipuka's
+TLS key, hoike's responder key) and three keys that are files today:
 
-The hoike seal key, kipuka's agent key and the admin key stay files, as they
-are today, and become ML-DSA-65 **(call, owner to confirm; see Open
-questions)**. The `pqc` check prints where each key lives, so a file key is
-visible and never mistaken for an HSM key.
+- the hoike bundle seal key, on the OCSP token;
+- kipuka's Dogtag agent key, on the EST token, used for TLS client
+  authentication over PKCS #11;
+- the Dogtag admin key, on the CA token **(call)**.
+
+No private key file and no key-bearing PKCS #12 exists in a container, a
+volume or the encrypted state. The `pqc` check prints where each key lives and
+fails on a private key found anywhere but a token.
+
+**The directory server is the open case.** Its TLS key is in an NSS software
+token on the classical HSM stacks because `ns-slapd` exited at TLS start with
+the key on Kryoptic. The spike retries this with an ML-DSA key. If it still
+fails, the owner is asked to choose between fixing 389-DS and accepting that
+one key off the HSM; the design does not assume either.
 
 Host-side checks (`status` and the TLS handshakes of the `pqc` check) run
 inside a lab container, because the host's and the CI runner's TLS libraries
@@ -198,9 +208,9 @@ README says so.
 
 ## Unknowns, and the spike that settles them
 
-Eight things decide how much of this is configuration and how much is code.
+Nine things decide how much of this is configuration and how much is code.
 Before the plan is written, a throwaway spike answers each with evidence:
-items 1 to 7 on the embedded stack, item 8 against a shared HSM container.
+items 1 to 8 on the embedded stack, item 9 against a shared HSM container.
 Nothing from the spike is kept.
 
 1. Do Dogtag 11.10.1's `ca-pqc.cfg` and `kra-pqc.cfg` install cleanly with all
@@ -221,7 +231,10 @@ Nothing from the spike is kept.
    read an ML-DSA PKCS #12?
 7. Does hoike at its current head sign ML-DSA responses with live nonces over
    PKCS #11 on Kryoptic, and connect to an ML-DSA LDAPS server?
-8. Does `p11-kit server` forward ML-DSA signing and ML-KEM encapsulation and
+8. Can hoike seal bundles, and kipuka authenticate to Dogtag as a TLS client,
+   with ML-DSA keys held on a token? Both are new code in those projects; the
+   spike sizes it. Does `ns-slapd` start with an ML-DSA TLS key on Kryoptic?
+9. Does `p11-kit server` forward ML-DSA signing and ML-KEM encapsulation and
    decapsulation (PKCS #11 3.2 calls) to Kryoptic? If not, the shared stack
    needs a different transport, and the owner is asked before going on.
 
@@ -233,10 +246,7 @@ silently.
 
 ## Open questions for the owner
 
-1. **File keys.** Must every private key be on the HSM, or may the hoike seal
-   key, kipuka's agent key and the admin key stay files as they are on the
-   classical HSM stacks? The draft keeps them as files. Moving them is new
-   code in kipuka and hoike.
+1. **File keys.** Answered: every private key is on the HSM.
 2. **OCSP transport.** OCSP stays plain HTTP, as is normal for OCSP; responses
    are signed. The draft adds no TLS to hoike.
 3. **Hybrid key exchange.** The draft accepts `X25519MLKEM768` where pure
