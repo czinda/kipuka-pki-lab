@@ -3,14 +3,41 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export LAB_HSM=0
 export LAB_HSM_SHARED=0
+export LAB_PQC=0
 # HSM images carry a checksum of patches/ and their Containerfile as a label,
 # so an image built from older patches (or none) is rebuilt.
 hsm_patch_id() { cat patches/*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
 hsm_image_current() {
   [[ $(podman image inspect --format '{{index .Labels "kipuka.hsm-patches"}}' "$1" 2>/dev/null) == "$(hsm_patch_id)" ]]
 }
-if [[ ${1:-} == --kryoptic ]]; then
+# Leading flags, in any order: one topology, and optionally --pqc.
+variant="" pqc=0
+while [[ ${1:-} == --kryoptic || ${1:-} == --nethsm || ${1:-} == --pqc ]]; do
+  if [[ $1 == --pqc ]]; then
+    pqc=1
+  elif [[ -n $variant ]]; then
+    echo "Choose one of --kryoptic and --nethsm" >&2; exit 64
+  else
+    variant=${1#--}
+  fi
   shift
+done
+if [[ $pqc == 1 && -z $variant ]]; then
+  echo "--pqc needs --kryoptic or --nethsm; there is no post-quantum software-token stack" >&2
+  exit 64
+fi
+if [[ $pqc == 1 ]]; then
+  umask 077
+  pqc_key=kryoptic-pqc pqc_state=.state-hsm-pqc pqc_entry=--rendered-pqc
+  if [[ $variant == nethsm ]]; then
+    pqc_key=nethsm-pqc pqc_state=.state-nethsm-pqc pqc_entry=--rendered-nethsm-pqc
+  fi
+  mkdir -p "$pqc_state" .build
+  python3 scripts/render.py "$pqc_key"
+  if [[ ${1:-} == build ]]; then exit 0; fi
+  cd ".build/$pqc_key"
+  exec bash lab "$pqc_entry" "$@"
+elif [[ $variant == kryoptic ]]; then
   umask 077
   mkdir -p .state-hsm .build
   if [[ ${1:-} == up || ${1:-} == build ]]; then
@@ -23,8 +50,7 @@ if [[ ${1:-} == --kryoptic ]]; then
   python3 scripts/render.py
   cd .build/kryoptic
   exec bash lab --rendered "$@"
-elif [[ ${1:-} == --nethsm ]]; then
-  shift
+elif [[ $variant == nethsm ]]; then
   umask 077
   mkdir -p .state-nethsm .build
   if [[ ${1:-} == up || ${1:-} == build ]]; then
@@ -47,6 +73,14 @@ elif [[ ${1:-} == --rendered ]]; then
 elif [[ ${1:-} == --rendered-nethsm ]]; then
   shift
   export LAB_HSM=1 LAB_HSM_SHARED=1
+  source scripts/kryoptic.sh
+elif [[ ${1:-} == --rendered-pqc ]]; then
+  shift
+  export LAB_HSM=1 LAB_PQC=1
+  source scripts/kryoptic.sh
+elif [[ ${1:-} == --rendered-nethsm-pqc ]]; then
+  shift
+  export LAB_HSM=1 LAB_HSM_SHARED=1 LAB_PQC=1
   source scripts/kryoptic.sh
 fi
 source scripts/lib.sh
@@ -128,14 +162,34 @@ case "${1:-status}" in
     podman stop -t 20 lab-est lab-ocsp lab-kra lab-ca; podman stop -t 20 lab-ds
     if [[ $LAB_HSM_SHARED == 1 ]]; then podman stop -t 20 lab-hsm; fi ;;
   status) status ;;
-  keygen) bash scripts/keygen.sh ;;
+  keygen)
+    if [[ $LAB_PQC == 1 ]]; then
+      echo "No server-side key generation on a post-quantum stack: Dogtag generates and archives only RSA and EC keys, and Kryoptic cannot unwrap ML-KEM keys. See docs/topologies.md." >&2
+      exit 64
+    fi
+    bash scripts/keygen.sh ;;
+  enroll)
+    [[ $LAB_PQC == 1 ]] || { echo "enroll is a post-quantum check: add --pqc" >&2; exit 64; }
+    bash scripts/enroll.sh ;;
+  pqc)
+    [[ $LAB_PQC == 1 ]] || { echo "pqc is a post-quantum check: add --pqc" >&2; exit 64; }
+    bash scripts/pqc.sh ;;
   revocation) podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
   tokens)
     [[ $LAB_HSM == 1 ]] || { echo "Use ./lab --kryoptic tokens or ./lab --nethsm tokens" >&2; exit 64; }
     for role in ds ca kra est ocsp; do
       podman exec -i "lab-$role" bash -s -- "$role" <scripts/check-token.sh
     done ;;
-  test) status; bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
+  test)
+    status
+    if [[ $LAB_PQC == 1 ]]; then
+      # No server-side key generation here (see keygen above).
+      bash scripts/enroll.sh
+      podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py
+      bash scripts/pqc.sh
+    else
+      bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py
+    fi ;;
   logs) case "${2:-}" in ds|ca|kra|est|ocsp|hsm) podman logs --tail 80 "lab-$2" ;; *) exit 64 ;; esac ;;
-  *) echo "Usage: ./lab [--kryoptic|--nethsm] {build|up|start|stop|status|keygen|revocation|test|tokens|logs ROLE}" >&2; exit 64 ;;
+  *) echo "Usage: ./lab [--kryoptic|--nethsm] [--pqc] {build|up|start|stop|status|keygen|enroll|revocation|pqc|test|tokens|logs ROLE}" >&2; exit 64 ;;
 esac
