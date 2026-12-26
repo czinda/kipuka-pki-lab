@@ -58,3 +58,18 @@ stacks:
 
 Both patches are candidates for dogtagpki/jss and dogtagpki/pki. Check each
 project's AI contribution policy before submitting.
+
+## NSS, in the post-quantum image only
+
+`nss-ffdhe-policy.patch` (NSS 3.135), built by `Containerfile.pqc`.
+
+| Change | Failure it fixes |
+|---|---|
+| Policy names `FFDHE2048` to `FFDHE8192` for the TLS finite-field groups | Stock NSS has no policy name for these groups, so `disallow=ALL` leaves them on. A client offering only `ffdhe2048` completed a classical TLS 1.3 key exchange with the CA, KRA and directory server |
+
+NSS already drops a named group whose OID is not allowed for TLS key exchange
+(`ssl_FilterSupportedGroups`). The patch only adds the five names to the
+policy table, so the image's existing `disallow=ALL allow=...` line covers
+them. Only the `nss` package (libnss3) is replaced, at the same version as
+Fedora's; the build fails if the versions differ. The classical images use
+stock NSS.

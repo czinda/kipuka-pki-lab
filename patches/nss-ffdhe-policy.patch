@@ -1,0 +1,23 @@
+--- a/lib/pk11wrap/pk11pars.c	2026-12-26 17:16:14
++++ b/lib/pk11wrap/pk11pars.c	2026-12-26 17:16:14
+@@ -259,6 +259,20 @@
+     { CIPHER_NAME("SECP384R1MLKEM1024"), SEC_OID_SECP384R1MLKEM1024,
+       NSS_USE_ALG_IN_SSL_KX },
+     { CIPHER_NAME("MLKEM768X25519"), SEC_OID_MLKEM768X25519,
++      NSS_USE_ALG_IN_SSL_KX },
++    /* TLS finite-field groups (RFC 7919). ssl_FilterSupportedGroups already
++     * drops a group whose OID lacks NSS_USE_ALG_IN_SSL_KX; without a name
++     * here the policy file could not reach these, so "disallow=ALL" left
++     * them enabled. */
++    { CIPHER_NAME("FFDHE2048"), SEC_OID_TLS_FFDHE_2048,
++      NSS_USE_ALG_IN_SSL_KX },
++    { CIPHER_NAME("FFDHE3072"), SEC_OID_TLS_FFDHE_3072,
++      NSS_USE_ALG_IN_SSL_KX },
++    { CIPHER_NAME("FFDHE4096"), SEC_OID_TLS_FFDHE_4096,
++      NSS_USE_ALG_IN_SSL_KX },
++    { CIPHER_NAME("FFDHE6144"), SEC_OID_TLS_FFDHE_6144,
++      NSS_USE_ALG_IN_SSL_KX },
++    { CIPHER_NAME("FFDHE8192"), SEC_OID_TLS_FFDHE_8192,
+       NSS_USE_ALG_IN_SSL_KX },
+     /* ANSI X9.62 named elliptic curves (characteristic two field) */
+     { CIPHER_NAME("C2PNB163V1"), SEC_OID_ANSIX962_EC_C2PNB163V1,

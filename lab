@@ -6,9 +6,9 @@ export LAB_HSM_SHARED=0
 export LAB_PQC=0
 # HSM images carry a checksum of patches/ and their Containerfile as a label,
 # so an image built from older patches (or none) is rebuilt.
-hsm_patch_id() { cat patches/*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
-# The post-quantum images carry a checksum of their own Containerfiles.
-pqc_image_id() { cat Containerfile.pqc Containerfile.nethsm | cksum | cut -d' ' -f1; }
+hsm_patch_id() { cat patches/jss-*.patch patches/pki-*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
+# The post-quantum images carry a checksum of their own Containerfiles and the NSS patch.
+pqc_image_id() { cat patches/nss-*.patch Containerfile.pqc Containerfile.nethsm | cksum | cut -d' ' -f1; }
 pqc_image_current() {
   [[ $(podman image inspect --format '{{index .Labels "kipuka.pqc-image"}}' "$1" 2>/dev/null) == "$(pqc_image_id)" ]]
 }

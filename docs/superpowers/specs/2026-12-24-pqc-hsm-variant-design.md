@@ -276,8 +276,9 @@ also enables the finite-field groups `ffdhe2048` to `ffdhe8192` for TLS 1.3,
 and the NSS policy file has no keyword for them. The CA, KRA and directory
 listeners all complete a handshake with a client that offers only one of
 those groups. The `pqc` check now probes each classical group and fails on
-this. Closing it needs a code change (NSS policy, or named-group settings in
-JSS and 389-DS), which is not yet decided.
+this. The owner chose an NSS patch: `patches/nss-ffdhe-policy.patch` gives those
+groups policy names, so the image's `disallow=ALL` covers them. With it, all
+ten classical groups are refused on all three listeners.
 
 ### Item 4: key archival is the blocker
 
