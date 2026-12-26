@@ -58,6 +58,9 @@ def render(target_dir, prefix, pod, volprefix, ports, state_link, version):
             text = re.sub(r'(?<![/\w-])lab-(?=\$|ca\b|ds\b|kra\b|est\b|ocsp\b|hsm\b)',
                           prefix, text)
             text = text.replace("kipuka-stack", pod).replace("stack-", volprefix)
+        elif re.search(r'podman[^|;\n]*[" ]lab-(\$|ca\b|ds\b|kra\b|est\b|ocsp\b|hsm\b)', text):
+            # Unrewritten, this script would act on the plain stack's containers.
+            sys.exit(f"render: {source} runs podman on lab-* containers but is not in REWRITE_SCRIPTS")
         output.write_text(text)
         shutil.copymode(source, output)
     for name, location in [(".state", state_link), (".build", "..")]:

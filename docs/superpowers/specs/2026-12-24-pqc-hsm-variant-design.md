@@ -271,6 +271,14 @@ handshakes then failed and `X25519MLKEM768` still worked. The PQC images
 carry that policy, and the `pqc` check proves a classical-only handshake is
 refused.
 
+**Correction, 2026-12-26.** That closed the elliptic-curve groups only. NSS
+also enables the finite-field groups `ffdhe2048` to `ffdhe8192` for TLS 1.3,
+and the NSS policy file has no keyword for them. The CA, KRA and directory
+listeners all complete a handshake with a client that offers only one of
+those groups. The `pqc` check now probes each classical group and fails on
+this. Closing it needs a code change (NSS policy, or named-group settings in
+JSS and 389-DS), which is not yet decided.
+
 ### Item 4: key archival is the blocker
 
 Three separate gaps, found in this order:

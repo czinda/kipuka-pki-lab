@@ -21,7 +21,11 @@ ML_DSA_65 = "2.16.840.1.101.3.4.3.18"
 ML_KEM_768 = "2.16.840.1.101.3.4.4.2"
 NAMES = {ML_DSA_65: "ML-DSA-65", ML_KEM_768: "ML-KEM-768"}
 # Where a key could hide. /usr is the image; the rest is written at run time.
-ROOTS = ["/run", "/root", "/etc/pki", "/etc/dirsrv", "/var/lib", "/home", "/tmp", "/opt"]
+ROOTS = ["/run", "/root", "/etc/pki", "/etc/dirsrv", "/etc/sysconfig", "/var/lib", "/var/log",
+         "/home", "/tmp", "/opt"]
+# Every group a client could offer that has no post-quantum part.
+CLASSICAL_GROUPS = ["X25519", "X448", "P-256", "P-384", "P-521",
+                    "ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192"]
 LISTENERS = {"ca": ("pki.kipuka.localhost", 18443), "kra": ("kra.kipuka.localhost", 19443),
              "ds": ("ds.kipuka.localhost", 636), "est": ("est.kipuka.localhost", 9443)}
 failed = False
@@ -78,28 +82,63 @@ def software_keys():
         report("FAIL" if rows else "OK", f"software database {path}", f"{rows} private keys")
 
 
+def der_key(data):
+    """A whole-file DER private key or PKCS #12, judged by its ASN.1 shape."""
+    if len(data) < 16 or data[0] != 0x30:
+        return None
+    if data[1] < 0x80:
+        size, body = data[1], 2
+    else:
+        count = data[1] & 0x7F
+        if not 1 <= count <= 4:
+            return None
+        size, body = int.from_bytes(data[2:2 + count], "big"), 2 + count
+    if body + size != len(data):
+        return None
+    inner = data[body:body + 48]
+    if inner[:3] == b"\x02\x01\x03" and bytes.fromhex("2a864886f70d010701") in inner:
+        return "PKCS #12"
+    if inner[:2] == b"\x02\x01" and inner[2] in (0, 1) and inner[3] in (0x30, 0x02, 0x04):
+        return "DER private key"
+    if inner[0] == 0x30 and bytes.fromhex("2a864886f70d0105") in inner:
+        return "encrypted DER private key"
+    return None
+
+
 def key_files():
     found = False
+    pem = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----")
     for root in ROOTS:
         for path, _, files in os.walk(root):
             for name in files:
                 full = os.path.join(path, name)
                 if not os.path.isfile(full) or os.path.islink(full):
                     continue
+                kind = None
                 if name.lower().endswith((".p12", ".pfx")):
+                    kind = "PKCS #12"
+                elif name == "key3.db":
+                    kind = "legacy NSS database"
+                else:
+                    try:
+                        with open(full, "rb") as f:
+                            if os.path.getsize(full) <= 65536:
+                                data = f.read()
+                                kind = der_key(data) or ("PEM private key" if pem.search(data) else None)
+                            else:
+                                tail = b""
+                                while chunk := f.read(1 << 20):
+                                    if pem.search(tail + chunk):
+                                        kind = "PEM private key"
+                                        break
+                                    tail = chunk[-64:]
+                    except OSError as error:
+                        kind = f"unreadable, {error.strerror}"
+                if kind:
                     found = True
-                    report("FAIL", "key file", f"{full} (PKCS #12)")
-                    continue
-                try:
-                    with open(full, "rb") as f:
-                        head = f.read(65536)
-                except OSError:
-                    continue
-                if re.search(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----", head):
-                    found = True
-                    report("FAIL", "key file", full)
+                    report("FAIL", "key file", f"{full} ({kind})")
     if not found:
-        report("OK", "key files", "none under " + " ".join(ROOTS))
+        report("OK", "key files", "no PEM, DER or PKCS #12 private key under " + " ".join(ROOTS))
 
 
 def describe(cert):
@@ -116,11 +155,24 @@ def check_cert(where, cert):
 
 
 def token_certificates():
-    kinds = {}
+    kinds, seen = {}, set()
     listing = token("--list-objects", "--type", "cert").decode()
-    for label, cert_id in re.findall(r"label:\s+(.+)\n(?:.*\n)*?\s+ID:\s+(\S+)", listing):
-        der = token("--read-object", "--type", "cert", "--id", cert_id.replace(":", ""))
-        kinds[label] = check_cert(f"LAB-{ROLE} certificate {label}:", x509.load_der_x509_certificate(der))
+    for block in re.split(r"(?m)^Certificate Object", listing)[1:]:
+        label = re.search(r"(?m)^\s+label:\s+(.+)$", block)
+        cert_id = re.search(r"(?m)^\s+ID:\s+(\S+)$", block)
+        name = label[1].strip() if label else "(no label)"
+        where = f"LAB-{ROLE} certificate {name}:"
+        if not cert_id:
+            report("FAIL", where, "no ID, so it cannot be read or tied to a key")
+            continue
+        if cert_id[1] in seen:
+            report("FAIL", where, f"shares ID {cert_id[1]} with another certificate, so it was not read")
+            continue
+        seen.add(cert_id[1])
+        der = token("--read-object", "--type", "cert", "--id", cert_id[1].replace(":", ""))
+        kinds[name] = check_cert(where, x509.load_der_x509_certificate(der))
+    if not seen:
+        report("FAIL", f"LAB-{ROLE} certificates", "none found on the token")
     return kinds
 
 
@@ -176,8 +228,8 @@ def tls(host, port):
     report("OK" if good else "FAIL", where,
            f"signature {signature[1] if signature else 'none'}, group {group[1] if group else 'none'}")
     report("INFO", where, "key exchange is the hybrid X25519MLKEM768; this TLS stack offers no pure ML-KEM group")
-    for label, options in [("classical-only key exchange", ["-groups", "X25519:P-256:P-384"]),
-                           ("TLS 1.2", ["-tls1_2"])]:
+    probes = [(f"classical key exchange {name}", ["-tls1_3", "-groups", name]) for name in CLASSICAL_GROUPS]
+    for label, options in probes + [("TLS 1.2", ["-tls1_2"])]:
         # Refused unless a cipher was actually negotiated.
         refused = not re.search(r"Cipher is (?!\(NONE\))\S", handshake(host, port, *options))
         report("OK" if refused else "FAIL", where, f"{label} {'refused' if refused else 'ACCEPTED'}")
