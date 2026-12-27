@@ -74,13 +74,13 @@ Tasks 6 and 7 need builds of hoike and kipuka that do not exist yet. Each needs 
 | kipuka | ML-DSA in the PKCS #11 TLS signer (about 60 to 100 lines) | `[tls] key_file = "pkcs11:token=LAB-est;object=tls-server;type=private"` |
 
 > **Correction after Task 3 (measured on Kryoptic 1.5.5).** A key generated
-> by `pki nss-cert-request` has no `CKA_LABEL`. Only the certificate object
-> carries the label, and the key shares its `CKA_ID`. So `key_label` and
-> `object=…;type=private` in this table, and in Tasks 6 and 7, do not find a
-> key as written. Before the hoike and kipuka work starts, pick one: look the
-> key up by certificate label and then `CKA_ID`, or have `token-key.sh` set
-> the label on the key after generation and assert it.
-| kipuka | Dogtag client over rustls with a PKCS #11 client key (about 150 to 350 lines) | `[dogtag] agent_key_file = "pkcs11:token=LAB-est;object=dogtag-agent;type=private"` |
+> by `pki nss-cert-request` has no `CKA_LABEL`; only the certificate carries
+> one, and the key shares its `CKA_ID`. Decided 2026-12-26: `token-key.sh
+> --import` now labels the key with the certificate's label
+> (`scripts/key-label.py`) and asserts it. So `key_label` and
+> `object=…;type=private` in this table and in Tasks 6 and 7 work as written,
+> for any key made through `token-key.sh`. Keys the installer makes for the
+> CA and KRA stay unlabelled; Dogtag finds those by certificate.
 
 The config names in the right-hand column are this plan's proposal; if those repositories choose others, change Tasks 6 and 7 to match. Tasks 1 to 5 do not depend on any of this.
 

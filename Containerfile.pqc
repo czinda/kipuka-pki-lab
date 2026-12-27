@@ -29,7 +29,7 @@ RUN dnf -y --setopt=install_weak_deps=False install \
       dogtag-pki-ca-11.10.1 dogtag-pki-kra-11.10.1 dogtag-pki-tools-11.10.1 \
       dogtag-pki-server-11.10.1 python3-dogtag-pki-11.10.1 \
       389-ds-base openldap-clients openssl nss-tools procps-ng krb5-libs tar \
-      kryoptic opensc && dnf clean all
+      kryoptic opensc python3-pykcs11 && dnf clean all
 # Replace libnss3 with the patched build of the same version (built here, so
 # unsigned). A version
 # mismatch fails here, so a Fedora NSS update cannot silently drop the patch.

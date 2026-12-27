@@ -65,9 +65,18 @@ case $mode in
     as_owner pki -d "$db" -f "$conf" --token "LAB-$role" nss-cert-import \
       --cert /run/token/import.pem "$label" 2>/dev/null
     unlink /run/token/import.pem
-    # The certificate carries the label; its key is the one with the same id.
-    LAB_PIN=$(cat /run/token/pin) as_owner pkcs11-tool --module "$module" --token-label "LAB-$role" \
-      --login --pin env:LAB_PIN --list-objects --type cert 2>/dev/null | grep -qx "  label:      $label"
-    echo "LAB-$role: imported certificate $label"
+    # The import labels the certificate only; its key is the one with the same
+    # id. Label the key too, so a service can find it by name.
+    listing() {
+      LAB_PIN=$(cat /run/token/pin) as_owner pkcs11-tool --module "$module" --token-label "LAB-$role" \
+        --login --pin env:LAB_PIN --list-objects --type "$1" 2>/dev/null
+    }
+    certs=$(listing cert)
+    grep -x "  label:      $label" <<<"$certs" >/dev/null
+    LAB_PIN=$(cat /run/token/pin) LAB_PKCS11_MODULE=$module \
+      as_owner python3 - "LAB-$role" "$label" </opt/scripts/key-label.py
+    keys=$(listing privkey)
+    [[ $(grep -cx "  label:      $label" <<<"$keys") == 1 ]]
+    echo "LAB-$role: imported certificate $label and labelled its key"
     ;;
 esac
