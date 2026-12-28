@@ -18,6 +18,7 @@ ROLE = sys.argv[1]
 OWNER = {"ca": "pkiuser", "kra": "pkiuser", "ds": "dirsrv", "est": "nobody", "ocsp": "nobody"}[ROLE]
 MODULE = os.environ.get("LAB_PKCS11_MODULE", "/usr/lib64/pkcs11/libkryoptic_pkcs11.so")
 ML_DSA_65 = "2.16.840.1.101.3.4.3.18"
+SEAL_CERT = "/run/lab/seal.pem"
 ML_KEM_768 = "2.16.840.1.101.3.4.4.2"
 NAMES = {ML_DSA_65: "ML-DSA-65", ML_KEM_768: "ML-KEM-768"}
 # Where a key could hide. /usr is the image; the rest is written at run time.
@@ -218,6 +219,20 @@ def handshake(host, port, *options):
     return out.stdout + out.stderr
 
 
+def probe_result(text):
+    """What a handshake attempt shows: "accepted", "refused", or "not run".
+
+    Refused means the server said so with a TLS alert (handshake_failure or
+    protocol_version). Anything else, such as a client that would not offer
+    the group or a listener that is down, tested nothing.
+    """
+    if re.search(r"Cipher is (?!\(NONE\))\S", text):
+        return "accepted"
+    if re.search(r"SSL alert number (40|70)\b", text):
+        return "refused"
+    return "not run"
+
+
 def tls(host, port):
     where = f"TLS {host}:{port}"
     text = handshake(host, port)
@@ -230,9 +245,10 @@ def tls(host, port):
     report("INFO", where, "key exchange is the hybrid X25519MLKEM768; this TLS stack offers no pure ML-KEM group")
     probes = [(f"classical key exchange {name}", ["-tls1_3", "-groups", name]) for name in CLASSICAL_GROUPS]
     for label, options in probes + [("TLS 1.2", ["-tls1_2"])]:
-        # Refused unless a cipher was actually negotiated.
-        refused = not re.search(r"Cipher is (?!\(NONE\))\S", handshake(host, port, *options))
-        report("OK" if refused else "FAIL", where, f"{label} {'refused' if refused else 'ACCEPTED'}")
+        result = probe_result(handshake(host, port, *options))
+        text = {"refused": "refused", "accepted": "ACCEPTED",
+                "not run": "NOT TESTED: the probe got no TLS alert from the server"}[result]
+        report("OK" if result == "refused" else "FAIL", where, f"{label} {text}")
 
 
 def ocsp_response():
@@ -265,6 +281,43 @@ def ocsp_response():
         capture_output=True, text=True, timeout=30)
     ok = "Response verify OK" in verified.stdout + verified.stderr
     report("OK" if ok else "FAIL", where, "response verifies against the lab CA" if ok else "response does not verify")
+
+
+def bundle_seal():
+    """The newest bundle hoike serves from: its seal is CMS over the manifest."""
+    import glob
+    import struct
+    import tempfile
+    where = "OCSP bundle seal"
+    bundles = glob.glob("/var/lib/hoike/bundles/*.ahu")
+    if not bundles:
+        report("FAIL", where, "no bundle found")
+        return
+    with open(max(bundles, key=os.path.getmtime), "rb") as f:
+        data = f.read()
+    magic, _, _, manifest_at, manifest_len, seal_at, seal_len = struct.unpack(">4sHHQIQI", data[:32])
+    if magic != b"AHU1" or not seal_len:
+        report("FAIL", where, "bundle has no seal")
+        return
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
+        with open(f"{tmp}/manifest", "wb") as f:
+            f.write(data[manifest_at:manifest_at + manifest_len])
+        with open(f"{tmp}/seal", "wb") as f:
+            f.write(data[seal_at:seal_at + seal_len])
+        printed = subprocess.run(["openssl", "cms", "-cmsout", "-print", "-inform", "DER", "-in", f"{tmp}/seal"],
+                                 capture_output=True, text=True).stdout
+        # -nointern: the signer must be the pinned seal certificate itself.
+        verified = subprocess.run(
+            ["openssl", "cms", "-verify", "-binary", "-inform", "DER", "-in", f"{tmp}/seal",
+             "-content", f"{tmp}/manifest", "-CAfile", "/opt/lab-ca.pem", "-certfile", SEAL_CERT,
+             "-nointern", "-purpose", "any", "-out", "/dev/null"], capture_output=True, text=True)
+    algorithms = re.findall(r"signatureAlgorithm:\s*\n\s*algorithm: \S+ \(([0-9.]+)\)", printed)
+    good = algorithms == [ML_DSA_65]
+    report("OK" if good else "FAIL", where,
+           "signed with " + (", ".join(NAMES.get(a, a) for a in algorithms) or "nothing"))
+    ok = verified.returncode == 0
+    report("OK" if ok else "FAIL", where,
+           "verifies against seal.pem" if ok else "does not verify against seal.pem")
 
 
 def kra_config(kinds):
@@ -300,4 +353,5 @@ if ROLE in LISTENERS:
     tls(*LISTENERS[ROLE])
 if ROLE == "ocsp":
     ocsp_response()
+    bundle_seal()
 sys.exit(1 if failed else 0)

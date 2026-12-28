@@ -103,8 +103,10 @@ On the classical HSM stacks a few private keys are not on the HSM. The
 directory server's LDAPS key stays in the instance's NSS softoken, which exists
 on disk only inside the sealed vault; the `LAB-ds` partition holds only the
 vault's wrap key. hoike's bundle seal key (`seal.key`), kipuka's Dogtag agent
-key (`agent.key`) and the administrator's PKCS #12 are files, kept encrypted in
-the state directory. On the post-quantum stacks all of these are on tokens.
+key (`agent.key`) and the administrator's PKCS #12 are files on tmpfs, and on
+disk only inside each role's sealed vault, which is on a podman volume. The
+state directory does not hold them, so a copy of `.state-hsm` is not a backup
+of these keys. On the post-quantum stacks all of these are on tokens.
 
 ## Post-quantum stacks
 
@@ -144,7 +146,10 @@ client certificate only with a subjectAltName and the client-auth usage.
 
 kipuka and hoike are built from the commits pinned in `lab`
 (`PQC_KIPUKA_COMMIT`, `PQC_HOIKE_COMMIT`) into `.build/kipuka-pqc` and
-`.build/hoike-pqc`. After changing a pin, delete the matching binary.
+`.build/hoike-pqc`. After changing a pin, delete the matching binary so the
+next `up` builds it again. A stack that is already provisioned keeps the binary
+it was given: the binaries are copied into the containers only when a stack is
+provisioned.
 
 The Fedora release under the post-quantum image and the kipuka build is
 `PQC_FEDORA` in `lab`. kipuka links OpenSSL dynamically, so both use the same

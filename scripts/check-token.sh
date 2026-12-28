@@ -63,7 +63,8 @@ case "$1" in
       # Post-quantum: the bundle seal key is on the token as well.
       expected=2
       [[ $(grep -c '^type = "pkcs11"' /run/lab/hoike.toml) == 2 ]]
-      ! grep -q '^seal_key' /run/lab/hoike.toml
+      # "! command" never stops a script under set -e, so test it.
+      if grep -q '^seal_key' /run/lab/hoike.toml; then exit 1; fi
       [[ ! -e /run/lab/seal.key ]]
     fi
     ;;

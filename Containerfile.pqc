@@ -51,7 +51,7 @@ RUN printf '%s\n' '[[slots]]' 'slot = 1' 'dbtype = "sqlite"' 'dbargs = "/var/lib
 RUN set -eu; \
     test "$(rpm -q dogtag-pki-ca dogtag-pki-kra | grep -c '11\.10\.1')" = 2; \
     test -e /usr/share/pki/server/examples/installation/kra-pqc.cfg; \
-    ! grep -E 'CURVE25519|SECP(256|384|521)R1' /etc/crypto-policies/back-ends/nss.config; \
+    if grep -E 'CURVE25519|SECP(256|384|521)R1' /etc/crypto-policies/back-ends/nss.config; then exit 1; fi; \
     grep -q mlkem768x25519 /etc/crypto-policies/back-ends/nss.config; \
     grep -aq FFDHE8192 /usr/lib64/libnss3.so; \
     ! grep -qi ffdhe /etc/crypto-policies/back-ends/nss.config

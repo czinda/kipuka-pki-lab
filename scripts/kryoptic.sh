@@ -57,10 +57,11 @@ start_tokens() {
     health hsm
   fi
   for role in ds ca kra ocsp est; do
-    # A post-quantum stack has no EST or OCSP until builds of kipuka and
-    # hoike that keep their keys on the token are pinned.
+    # A post-quantum stack has no EST or OCSP while no build of kipuka and
+    # hoike is pinned in lab. The pins decide, not the built files: those are
+    # shared by both post-quantum stacks and may be deleted to force a rebuild.
     if [[ ${LAB_PQC:-0} == 1 && ( $role == ocsp || $role == est ) ]] &&
-       [[ ! -x .build/kipuka-pqc || ! -x .build/hoike-pqc ]]; then
+       [[ -z ${PQC_KIPUKA_COMMIT:-} || -z ${PQC_HOIKE_COMMIT:-} ]]; then
       echo "lab-$role is not provisioned on this stack" >&2
       continue
     fi
