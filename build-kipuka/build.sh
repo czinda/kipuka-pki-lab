@@ -12,7 +12,7 @@ out="${KIPUKA_OUTPUT:-$here/../.build/kipuka}"
 # build links OpenSSL dynamically, so it must be built against the OpenSSL the
 # containers run.
 image=quay.io/hummingbird/rust:latest-builder toolchain=""
-if [[ ${KIPUKA_BUILDER:-} == fedora ]]; then image=quay.io/fedora/fedora:45 toolchain="cargo rust gcc"; fi
+if [[ ${KIPUKA_BUILDER:-} == fedora ]]; then image=quay.io/fedora/fedora:${KIPUKA_FEDORA:-45} toolchain="cargo rust gcc"; fi
 name="kipuka-builder-$$"
 # Podman on macOS shares /private/tmp with its VM; elsewhere use /tmp.
 tmproot=/tmp

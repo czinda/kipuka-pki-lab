@@ -8,7 +8,9 @@
 # NSS is rebuilt with patches/nss-ffdhe-policy.patch, which gives the TLS
 # finite-field groups policy names. Stock NSS has none, so no policy file can
 # turn them off. See patches/README.md.
-FROM quay.io/fedora/fedora:45 AS nss
+# The Fedora release comes from PQC_FEDORA in lab.
+ARG FEDORA=45
+FROM quay.io/fedora/fedora:${FEDORA} AS nss
 COPY patches/nss-ffdhe-policy.patch /patches/
 RUN set -eu; \
     dnf -y --setopt=install_weak_deps=False install dnf5-plugins rpm-build nss; \
@@ -24,7 +26,7 @@ RUN set -eu; \
     cp "/b/rpmbuild/RPMS/$arch/$(rpm -q nss).rpm" /out/; \
     dnf clean all
 
-FROM quay.io/fedora/fedora:45
+FROM quay.io/fedora/fedora:${FEDORA}
 RUN dnf -y --setopt=install_weak_deps=False install \
       dogtag-pki-ca-11.10.1 dogtag-pki-kra-11.10.1 dogtag-pki-tools-11.10.1 \
       dogtag-pki-server-11.10.1 python3-dogtag-pki-11.10.1 \

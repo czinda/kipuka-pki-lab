@@ -8,7 +8,10 @@ export LAB_PQC=0
 # so an image built from older patches (or none) is rebuilt.
 hsm_patch_id() { cat patches/jss-*.patch patches/pki-*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
 # The post-quantum images carry a checksum of their own Containerfiles and the NSS patch.
-pqc_image_id() { cat patches/nss-*.patch Containerfile.pqc Containerfile.nethsm | cksum | cut -d' ' -f1; }
+# The Fedora release under the post-quantum image and the kipuka built for it.
+# kipuka links OpenSSL dynamically, so both must be the same release.
+PQC_FEDORA=45
+pqc_image_id() { { echo "$PQC_FEDORA"; cat patches/nss-*.patch Containerfile.pqc Containerfile.nethsm; } | cksum | cut -d' ' -f1; }
 pqc_image_current() {
   [[ $(podman image inspect --format '{{index .Labels "kipuka.pqc-image"}}' "$1" 2>/dev/null) == "$(pqc_image_id)" ]]
 }
@@ -44,7 +47,7 @@ if [[ $pqc == 1 ]]; then
   mkdir -p "$pqc_state" .build
   if [[ ${1:-} == up || ${1:-} == build ]]; then
     if ! pqc_image_current localhost/kipuka-lab:kryoptic-11.10.1; then
-      podman build --label "kipuka.pqc-image=$(pqc_image_id)" -t localhost/kipuka-lab:kryoptic-11.10.1 -f Containerfile.pqc .
+      podman build --label "kipuka.pqc-image=$(pqc_image_id)" --build-arg "FEDORA=$PQC_FEDORA" -t localhost/kipuka-lab:kryoptic-11.10.1 -f Containerfile.pqc .
     fi
     if [[ $variant == nethsm ]] && ! pqc_image_current localhost/kipuka-lab:nethsm-11.10.1; then
       podman build --label "kipuka.pqc-image=$(pqc_image_id)" --build-arg BASE=localhost/kipuka-lab:kryoptic-11.10.1 \
@@ -53,7 +56,7 @@ if [[ $pqc == 1 ]]; then
     if [[ -z $PQC_KIPUKA_COMMIT ]]; then
       echo "No post-quantum kipuka build is pinned yet; skipping .build/kipuka-pqc" >&2
     elif [[ ! -x .build/kipuka-pqc ]]; then
-      KIPUKA_COMMIT=$PQC_KIPUKA_COMMIT KIPUKA_BUILDER=fedora KIPUKA_OUTPUT=$PWD/.build/kipuka-pqc bash build-kipuka/build.sh
+      KIPUKA_COMMIT=$PQC_KIPUKA_COMMIT KIPUKA_BUILDER=fedora KIPUKA_FEDORA=$PQC_FEDORA KIPUKA_OUTPUT=$PWD/.build/kipuka-pqc bash build-kipuka/build.sh
     fi
     if [[ -z $PQC_HOIKE_COMMIT ]]; then
       echo "No post-quantum hoike build is pinned yet; skipping .build/hoike-pqc" >&2

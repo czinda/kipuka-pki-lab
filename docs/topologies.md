@@ -146,6 +146,10 @@ kipuka and hoike are built from the commits pinned in `lab`
 (`PQC_KIPUKA_COMMIT`, `PQC_HOIKE_COMMIT`) into `.build/kipuka-pqc` and
 `.build/hoike-pqc`. After changing a pin, delete the matching binary.
 
+The Fedora release under the post-quantum image and the kipuka build is
+`PQC_FEDORA` in `lab`. kipuka links OpenSSL dynamically, so both use the same
+release; after changing it, delete `.build/kipuka-pqc`.
+
 ## Patches for Kryoptic
 
 Both HSM images rebuild JSS and two Dogtag KRA classes with the patches in
