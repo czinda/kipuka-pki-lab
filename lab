@@ -158,7 +158,13 @@ status() {
     podman inspect --format '{{.Name}}  {{.Config.Hostname}}  {{.State.Health.Status}}' "lab-$role"
   done
   for target in pki.kipuka.localhost:18443/ca/admin/ca/getStatus kra.kipuka.localhost:19443/kra/admin/kra/getStatus est.kipuka.localhost:9443/.well-known/est/cacerts; do
-    curl --noproxy '*' --cacert .state/ca.pem --max-time 10 -fsS -o /dev/null -w "HTTPS %{http_code} $target\n" "https://$target"
+    if [[ $LAB_PQC == 1 ]]; then
+      # Asked from inside the pod: the host's TLS library may not know ML-DSA
+      # or the hybrid key exchange.
+      podman exec lab-ca curl --noproxy '*' --cacert /opt/lab-ca.pem --max-time 10 -fsS -o /dev/null -w "HTTPS %{http_code} $target\n" "https://$target"
+    else
+      curl --noproxy '*' --cacert .state/ca.pem --max-time 10 -fsS -o /dev/null -w "HTTPS %{http_code} $target\n" "https://$target"
+    fi
   done
 }
 start() {
@@ -205,7 +211,9 @@ case "${1:-status}" in
   pqc)
     [[ $LAB_PQC == 1 ]] || { echo "pqc is a post-quantum check: add --pqc" >&2; exit 64; }
     bash scripts/pqc.sh ;;
-  revocation) podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
+  revocation)
+    if [[ $LAB_PQC == 1 ]]; then bash scripts/enroll.sh revocation
+    else podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py; fi ;;
   tokens)
     [[ $LAB_HSM == 1 ]] || { echo "Use ./lab --kryoptic tokens or ./lab --nethsm tokens" >&2; exit 64; }
     for role in ds ca kra est ocsp; do
@@ -216,7 +224,7 @@ case "${1:-status}" in
     if [[ $LAB_PQC == 1 ]]; then
       # No server-side key generation here (see keygen above).
       bash scripts/enroll.sh
-      podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py
+      bash scripts/enroll.sh revocation
       bash scripts/pqc.sh
     else
       bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py
