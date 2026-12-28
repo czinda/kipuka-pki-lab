@@ -33,13 +33,21 @@ jobs:
         run: |
           python3 scripts/render.py
           python3 scripts/render.py nethsm
-          bash -n .build/kryoptic/lab
-          bash -n .build/nethsm/lab
+          python3 scripts/render.py kryoptic-pqc
+          python3 scripts/render.py nethsm-pqc
+          trees=".build/kryoptic .build/nethsm .build/kryoptic-pqc .build/nethsm-pqc"
+          for t in $trees; do bash -n "$t/lab"; done
           # Rendered trees must not keep plain-stack names.
-          if grep -rnP '\blab-(ds|ca|kra|est|ocsp|hsm)\b(?!\.pem)|\bkipuka-stack\b' \
-              .build/kryoptic/lab .build/kryoptic/scripts \
-              .build/nethsm/lab .build/nethsm/scripts; then
+          # A podman command that still says lab-$role would act on the plain stack.
+          if grep -rnP '\blab-(ds|ca|kra|est|ocsp|hsm)\b(?!\.pem)|\bkipuka-stack\b|podman[^|;]*[" ]lab-\$' \
+              $(for t in $trees; do echo "$t/lab" "$t/scripts"; done); then
             echo "Plain-stack names survived rendering" >&2
+            exit 1
+          fi
+          # Post-quantum trees must not name a classical image.
+          if grep -rn '11\.9\.1' .build/kryoptic-pqc/lab .build/kryoptic-pqc/scripts \
+              .build/nethsm-pqc/lab .build/nethsm-pqc/scripts; then
+            echo "A classical image tag survived rendering" >&2
             exit 1
           fi
 
@@ -58,10 +66,23 @@ jobs:
         include:
           - variant: plain
             flag: ""
+            pqc: false
           - variant: kryoptic
             flag: --kryoptic
+            pqc: false
           - variant: nethsm
             flag: --nethsm
+            pqc: false
+            hsm: nethsm-hsm
+          # Post-quantum stacks: no server-side key generation, so `test`
+          # (status, enroll, revocation, pqc) stands in for keygen.
+          - variant: kryoptic-pqc
+            flag: --kryoptic --pqc
+            pqc: true
+          - variant: nethsm-pqc
+            flag: --nethsm --pqc
+            pqc: true
+            hsm: nethsmq-hsm
     steps:
       - uses: actions/checkout@v4
 
@@ -89,13 +110,20 @@ jobs:
         run: ./lab ${{ matrix.flag }} tokens
 
       - name: Server-side key generation with KRA archival
+        if: ${{ !matrix.pqc }}
         run: ./lab ${{ matrix.flag }} keygen
 
       - name: Status
+        if: ${{ !matrix.pqc }}
         run: ./lab ${{ matrix.flag }} status
 
       - name: Revocation through OCSP
+        if: ${{ !matrix.pqc }}
         run: ./lab ${{ matrix.flag }} revocation
+
+      - name: Post-quantum checks
+        if: ${{ matrix.pqc }}
+        run: ./lab ${{ matrix.flag }} test
 
       # Each variant reads the identity at a different point in `start`, and
       # anything that runs first can drain stdin. The plain stack once lost
@@ -104,19 +132,19 @@ jobs:
         run: |
           ./lab ${{ matrix.flag }} stop
           ./lab ${{ matrix.flag }} start --identity-stdin < "$RUNNER_TEMP/identity.txt"
-          ./lab ${{ matrix.flag }} keygen
+          ./lab ${{ matrix.flag }} ${{ matrix.pqc && 'test' || 'keygen' }}
 
       - name: Token and vault checks after the unlock
         if: matrix.variant != 'plain'
         run: ./lab ${{ matrix.flag }} tokens
 
       - name: Restart the shared HSM
-        if: matrix.variant == 'nethsm'
+        if: ${{ matrix.hsm }}
         run: |
-          podman stop -t 20 nethsm-hsm
-          ./lab --nethsm start --identity-stdin < "$RUNNER_TEMP/identity.txt"
-          ./lab --nethsm tokens
-          ./lab --nethsm keygen
+          podman stop -t 20 ${{ matrix.hsm }}
+          ./lab ${{ matrix.flag }} start --identity-stdin < "$RUNNER_TEMP/identity.txt"
+          ./lab ${{ matrix.flag }} tokens
+          ./lab ${{ matrix.flag }} ${{ matrix.pqc && 'test' || 'keygen' }}
 
       - name: Container state and logs
         if: always()

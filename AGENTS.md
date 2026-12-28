@@ -24,16 +24,19 @@ and an OCSP responder (hoike).
 ## Architecture (high level)
 
 Five roles run as containers in one pod: `ds`, `ca`, `kra`, `est`, `ocsp`.
-The lab has three topologies that differ only in where private keys live:
+The lab has three topologies that differ only in where private keys live, and
+a post-quantum form of the two HSM ones:
 
 | Command | Topology | Keys |
 |---|---|---|
 | `./lab` | Plain | NSS softoken in each container |
 | `./lab --kryoptic` | Embedded HSM | A Kryoptic token inside each container |
 | `./lab --nethsm` | Shared HSM | One Kryoptic container (`nethsm-hsm`) serving five partitions over a p11-kit unix socket |
+| `./lab --kryoptic --pqc` | Embedded HSM, post-quantum | As embedded, with ML-DSA and ML-KEM keys only (`hsmq-*`) |
+| `./lab --nethsm --pqc` | Shared HSM, post-quantum | As shared, with ML-DSA and ML-KEM keys only (`nethsmq-*`) |
 
 Each topology has its own pod, container names, volumes, ports and state
-directory, so all three can run together. See
+directory, so all of them can run together. See
 [docs/topologies.md](docs/topologies.md) for names, ports, the slot layout and
 debugging.
 
@@ -41,9 +44,9 @@ debugging.
 
 | Path | Purpose |
 |------|---------|
-| `lab` | Entry point: `build`, `up`, `start`, `stop`, `status`, `keygen`, `revocation`, `tokens`, `test`, `logs` |
+| `lab` | Entry point: `build`, `up`, `start`, `stop`, `status`, `keygen`, `enroll`, `revocation`, `pqc`, `tokens`, `test`, `logs` |
 | `scripts/` | Provisioning and check scripts, written for the plain stack |
-| `scripts/render.py` | Renders the HSM variants into `.build/kryoptic` and `.build/nethsm` |
+| `scripts/render.py` | Renders the HSM variants into `.build/kryoptic`, `.build/nethsm` and their `-pqc` forms |
 | `config/` | kipuka and hoike configuration |
 | `Containerfile*` | Base image, plus the Kryoptic and shared-HSM images |
 | `patches/` | JSS and Dogtag patches built into the HSM images |
@@ -65,10 +68,13 @@ debugging.
 
 ## Things agents often get wrong here
 
-- Editing files under `.build/kryoptic` or `.build/nethsm`. They are rendered
+- Editing files under `.build/kryoptic`, `.build/nethsm` or their `-pqc` forms. They are rendered
   from `lab`, `scripts/` and `config/` on every HSM command and overwritten.
 - Using `lab-<role>` names against an HSM stack. Sources say `lab-ca`; the
-  running containers are `hsm-ca` or `nethsm-ca`.
+  running containers are `hsm-ca` or `nethsm-ca`, and `hsmq-ca` or `nethsmq-ca`
+  on the post-quantum stacks.
+- Expecting `keygen` on a post-quantum stack. It is refused; `enroll` and `pqc`
+  are the checks there. HSM-only post-quantum behavior is guarded on `LAB_PQC`.
 - Editing `CS.cfg` in a running HSM-stack CA or KRA and expecting it to last.
   `/etc/pki` is tmpfs there and is restored from a sealed vault on restart.
   Change `scripts/finalize.sh` before its snapshot step instead.

@@ -1,0 +1,56 @@
+# Post-quantum stacks: the EST server's TLS key and its Dogtag agent key are
+# ML-DSA keys on the LAB-est token, and every TLS connection it makes or
+# accepts is TLS 1.3 with X25519MLKEM768. Server-side key generation is off.
+# {module} is replaced with the PKCS #11 module path when the file is installed.
+[server]
+listen_addr = "0.0.0.0:9443"
+[tls]
+enabled = true
+pqc_only = true
+cert_file = "/run/lab/server.pem"
+key_file = "pkcs11:token=LAB-est;object=tls-server;type=private"
+ca_file = "/run/lab/ca.pem"
+client_auth = "optional"
+[hsm]
+provider = "kryoptic"
+library_path = "{module}"
+token_label = "LAB-est"
+pin = "env:LAB_PIN"
+[database]
+url = "sqlite:///var/lib/kipuka/kipuka.db?mode=rwc"
+[ca]
+cert_file = "/run/lab/ca.pem"
+key_file = "/run/lab/no-local-signing-key"
+ocsp_url = "http://ocsp.kipuka.localhost:2560/ocsp"
+common_name = "Kipuka Fedora Lab CA"
+organization = "Kipuka Lab"
+validity_days = 365
+hash_algorithm = "sha256"
+[dogtag]
+ca_url = "https://pki.kipuka.localhost:18443"
+agent_cert_file = "/run/lab/agent.pem"
+agent_key_file = "pkcs11:token=LAB-est;object=dogtag-agent;type=private"
+ca_cert_file = "/run/lab/ca.pem"
+profile_id = "caMLDSAServerCert"
+timeout_secs = 60
+retry_max = 3
+accept_invalid_certs = false
+[est]
+simpleenroll = true
+simplereenroll = true
+csrattrs = true
+fullcmc = false
+serverkeygen = false
+[otp]
+enabled = false
+[admin]
+enabled = false
+[audit]
+enabled = true
+log_to_db = true
+[ocsp]
+enabled = true
+responder_url = "http://ocsp.kipuka.localhost:2560/ocsp"
+cache_ttl_secs = 10
+require_nonce = true
+soft_fail = false

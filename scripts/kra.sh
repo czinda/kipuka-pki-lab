@@ -26,9 +26,33 @@ for value in "$admin_pw" "$client_pw" "$ds_pw"; do
 done
 hsm_defaults=""
 hsm_system=""
+key_settings=""
+if [[ ${LAB_PQC:-0} == 1 ]]; then
+    # ML-KEM-768 for the two keys that protect archived keys, ML-DSA-65 for
+    # the rest. The administrator is the CA's, whose key is on the CA token;
+    # the installer is given that certificate and generates no key.
+    [[ -s "$lab/ca_admin.cert" ]] || { echo "Missing required input: ca_admin.cert" >&2; exit 1; }
+    key_settings="pki_import_admin_cert=True
+pki_admin_cert_file=$lab/ca_admin.cert"
+    for tag in storage transport; do
+        key_settings="$key_settings
+pki_${tag}_key_type=mlkem
+pki_${tag}_key_algorithm=ML-KEM-768
+pki_${tag}_key_size=768
+pki_${tag}_signing_algorithm="
+    done
+    for tag in audit_signing sslserver subsystem; do
+        key_settings="$key_settings
+pki_${tag}_key_type=mldsa
+pki_${tag}_key_algorithm=ML-DSA-65
+pki_${tag}_key_size=65
+pki_${tag}_signing_algorithm=ML-DSA-65"
+    done
+fi
 if [[ ${LAB_HSM:-0} == 1 ]]; then
     export KRYOPTIC_CONF=/etc/kryoptic-lab.conf
-    python3 /opt/scripts/trust.py
+    # Dogtag 11.10.1 sets the trust flags itself.
+    if [[ ${LAB_PQC:-0} == 0 ]]; then python3 /opt/scripts/trust.py; fi
     [[ -s /run/token/pin ]] || { echo "Missing token PIN" >&2; exit 1; }
     hsm_defaults="pki_hsm_enable=True
 pki_token_name=LAB-kra
@@ -86,6 +110,7 @@ pki_storage_nickname=kra_storage
 pki_audit_signing_nickname=kra_audit_signing
 pki_subsystem_nickname=subsystem
 pki_sslserver_nickname=sslserver
+$key_settings
 $hsm_system
 CONFIG
 # Installer output can contain sensitive material. Keep it private and remove it.

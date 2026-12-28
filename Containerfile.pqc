@@ -1,0 +1,57 @@
+# Post-quantum image: Dogtag 11.10.1 with Kryoptic. There is no post-quantum
+# software-token stack, so the base and the HSM image are one.
+#
+# No JSS or Dogtag patch is applied: 11.10.1 installs a CA and KRA with ML-DSA
+# and ML-KEM keys on a strict PKCS #11 token as shipped. The patches in
+# patches/ serve server-side key generation, which these stacks do not have.
+#
+# NSS is rebuilt with patches/nss-ffdhe-policy.patch, which gives the TLS
+# finite-field groups policy names. Stock NSS has none, so no policy file can
+# turn them off. See patches/README.md.
+# The Fedora release comes from PQC_FEDORA in lab.
+ARG FEDORA=45
+FROM quay.io/fedora/fedora:${FEDORA} AS nss
+COPY patches/nss-ffdhe-policy.patch /patches/
+RUN set -eu; \
+    dnf -y --setopt=install_weak_deps=False install dnf5-plugins rpm-build nss; \
+    mkdir -p /b /out; cd /b; \
+    dnf -y download --source "$(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}' nss)"; \
+    rpm -i --define "_topdir /b/rpmbuild" nss-*.src.rpm; \
+    cp /patches/nss-ffdhe-policy.patch /b/rpmbuild/SOURCES/; \
+    # Numbered below 100 so that the spec's "%autopatch -M 99" applies it in nss/.
+    sed -i '0,/^Patch/s//Patch90:          nss-ffdhe-policy.patch\n&/' /b/rpmbuild/SPECS/nss.spec; \
+    dnf -y --setopt=install_weak_deps=False builddep /b/rpmbuild/SPECS/nss.spec; \
+    rpmbuild --define "_topdir /b/rpmbuild" -bb --without tests /b/rpmbuild/SPECS/nss.spec; \
+    arch=$(rpm --eval '%{_arch}'); \
+    cp "/b/rpmbuild/RPMS/$arch/$(rpm -q nss).rpm" /out/; \
+    dnf clean all
+
+FROM quay.io/fedora/fedora:${FEDORA}
+RUN dnf -y --setopt=install_weak_deps=False install \
+      dogtag-pki-ca-11.10.1 dogtag-pki-kra-11.10.1 dogtag-pki-tools-11.10.1 \
+      dogtag-pki-server-11.10.1 python3-dogtag-pki-11.10.1 \
+      389-ds-base openldap-clients openssl nss-tools procps-ng krb5-libs tar \
+      kryoptic opensc python3-pykcs11 && dnf clean all
+# Replace libnss3 with the patched build of the same version (built here, so
+# unsigned). A version
+# mismatch fails here, so a Fedora NSS update cannot silently drop the patch.
+COPY --from=nss /out/ /tmp/nss/
+RUN set -eu; test -e "/tmp/nss/$(rpm -q nss).rpm"; \
+    rpm -U --nosignature --replacepkgs --replacefiles "/tmp/nss/$(rpm -q nss).rpm"; rm -rf /tmp/nss
+# NSS offers the hybrid group X25519MLKEM768 and, by default, classical curves
+# beside it. Remove the classical curves so that every NSS TLS server here
+# (Dogtag, 389-DS) refuses a classical-only handshake. The finite-field groups
+# need no edit: the policy is "disallow=ALL allow=...", and with the patch
+# above "ALL" now includes them.
+RUN sed -i -e 's/:CURVE25519//' -e 's/:SECP256R1//' -e 's/:SECP384R1//' -e 's/:SECP521R1//' \
+      /etc/crypto-policies/back-ends/nss.config
+ENV KRYOPTIC_CONF=/etc/kryoptic-lab.conf
+RUN printf '%s\n' '[[slots]]' 'slot = 1' 'dbtype = "sqlite"' 'dbargs = "/var/lib/token/token.sql"' >/etc/kryoptic-lab.conf
+# A wrong image must fail to build.
+RUN set -eu; \
+    test "$(rpm -q dogtag-pki-ca dogtag-pki-kra | grep -c '11\.10\.1')" = 2; \
+    test -e /usr/share/pki/server/examples/installation/kra-pqc.cfg; \
+    if grep -E 'CURVE25519|SECP(256|384|521)R1' /etc/crypto-policies/back-ends/nss.config; then exit 1; fi; \
+    grep -q mlkem768x25519 /etc/crypto-policies/back-ends/nss.config; \
+    grep -aq FFDHE8192 /usr/lib64/libnss3.so; \
+    ! grep -qi ffdhe /etc/crypto-policies/back-ends/nss.config

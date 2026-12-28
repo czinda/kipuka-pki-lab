@@ -3,14 +3,72 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export LAB_HSM=0
 export LAB_HSM_SHARED=0
+export LAB_PQC=0
 # HSM images carry a checksum of patches/ and their Containerfile as a label,
 # so an image built from older patches (or none) is rebuilt.
-hsm_patch_id() { cat patches/*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
+hsm_patch_id() { cat patches/jss-*.patch patches/pki-*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
+# The post-quantum images carry a checksum of their own Containerfiles and the NSS patch.
+# The Fedora release under the post-quantum image and the kipuka built for it.
+# kipuka links OpenSSL dynamically, so both must be the same release.
+PQC_FEDORA=45
+pqc_image_id() { { echo "$PQC_FEDORA"; cat patches/nss-*.patch Containerfile.pqc Containerfile.nethsm; } | cksum | cut -d' ' -f1; }
+pqc_image_current() {
+  [[ $(podman image inspect --format '{{index .Labels "kipuka.pqc-image"}}' "$1" 2>/dev/null) == "$(pqc_image_id)" ]]
+}
+# Post-quantum builds of kipuka and hoike. Empty until those projects carry the
+# changes the stacks need (see docs/superpowers/plans/2026-12-25-pqc-hsm-variant.md).
+PQC_KIPUKA_COMMIT="6d3eb8188a84c9d3ac34dce6578eca9828ea0ccc"
+PQC_HOIKE_COMMIT="6dfb107da82147d13b853ea45df496ba9113205e"
 hsm_image_current() {
   [[ $(podman image inspect --format '{{index .Labels "kipuka.hsm-patches"}}' "$1" 2>/dev/null) == "$(hsm_patch_id)" ]]
 }
-if [[ ${1:-} == --kryoptic ]]; then
+# Leading flags, in any order: one topology, and optionally --pqc.
+variant="" pqc=0
+while [[ ${1:-} == --kryoptic || ${1:-} == --nethsm || ${1:-} == --pqc ]]; do
+  if [[ $1 == --pqc ]]; then
+    pqc=1
+  elif [[ -n $variant ]]; then
+    echo "Choose one of --kryoptic and --nethsm" >&2; exit 64
+  else
+    variant=${1#--}
+  fi
   shift
+done
+if [[ $pqc == 1 && -z $variant ]]; then
+  echo "--pqc needs --kryoptic or --nethsm; there is no post-quantum software-token stack" >&2
+  exit 64
+fi
+if [[ $pqc == 1 ]]; then
+  umask 077
+  pqc_key=kryoptic-pqc pqc_state=.state-hsm-pqc pqc_entry=--rendered-pqc
+  if [[ $variant == nethsm ]]; then
+    pqc_key=nethsm-pqc pqc_state=.state-nethsm-pqc pqc_entry=--rendered-nethsm-pqc
+  fi
+  mkdir -p "$pqc_state" .build
+  if [[ ${1:-} == up || ${1:-} == build ]]; then
+    if ! pqc_image_current localhost/kipuka-lab:kryoptic-11.10.1; then
+      podman build --label "kipuka.pqc-image=$(pqc_image_id)" --build-arg "FEDORA=$PQC_FEDORA" -t localhost/kipuka-lab:kryoptic-11.10.1 -f Containerfile.pqc .
+    fi
+    if [[ $variant == nethsm ]] && ! pqc_image_current localhost/kipuka-lab:nethsm-11.10.1; then
+      podman build --label "kipuka.pqc-image=$(pqc_image_id)" --build-arg BASE=localhost/kipuka-lab:kryoptic-11.10.1 \
+        -t localhost/kipuka-lab:nethsm-11.10.1 -f Containerfile.nethsm .
+    fi
+    if [[ -z $PQC_KIPUKA_COMMIT ]]; then
+      echo "No post-quantum kipuka build is pinned yet; skipping .build/kipuka-pqc" >&2
+    elif [[ ! -x .build/kipuka-pqc ]]; then
+      KIPUKA_COMMIT=$PQC_KIPUKA_COMMIT KIPUKA_BUILDER=fedora KIPUKA_FEDORA=$PQC_FEDORA KIPUKA_OUTPUT=$PWD/.build/kipuka-pqc bash build-kipuka/build.sh
+    fi
+    if [[ -z $PQC_HOIKE_COMMIT ]]; then
+      echo "No post-quantum hoike build is pinned yet; skipping .build/hoike-pqc" >&2
+    elif [[ ! -x .build/hoike-pqc ]]; then
+      HOIKE_COMMIT=$PQC_HOIKE_COMMIT HOIKE_PATCH=none bash build-hoike/build.sh "$PWD/.build/hoike-pqc"
+    fi
+  fi
+  python3 scripts/render.py "$pqc_key"
+  if [[ ${1:-} == build ]]; then exit 0; fi
+  cd ".build/$pqc_key"
+  exec bash lab "$pqc_entry" "$@"
+elif [[ $variant == kryoptic ]]; then
   umask 077
   mkdir -p .state-hsm .build
   if [[ ${1:-} == up || ${1:-} == build ]]; then
@@ -23,8 +81,7 @@ if [[ ${1:-} == --kryoptic ]]; then
   python3 scripts/render.py
   cd .build/kryoptic
   exec bash lab --rendered "$@"
-elif [[ ${1:-} == --nethsm ]]; then
-  shift
+elif [[ $variant == nethsm ]]; then
   umask 077
   mkdir -p .state-nethsm .build
   if [[ ${1:-} == up || ${1:-} == build ]]; then
@@ -48,10 +105,20 @@ elif [[ ${1:-} == --rendered-nethsm ]]; then
   shift
   export LAB_HSM=1 LAB_HSM_SHARED=1
   source scripts/kryoptic.sh
+elif [[ ${1:-} == --rendered-pqc ]]; then
+  shift
+  export LAB_HSM=1 LAB_PQC=1
+  source scripts/kryoptic.sh
+elif [[ ${1:-} == --rendered-nethsm-pqc ]]; then
+  shift
+  export LAB_HSM=1 LAB_HSM_SHARED=1 LAB_PQC=1
+  source scripts/kryoptic.sh
 fi
 source scripts/lib.sh
 mkdir -p .state .build
 build() {
+  # The post-quantum images and binaries are built before rendering.
+  if [[ $LAB_PQC == 1 ]]; then return; fi
   if ! podman image exists localhost/kipuka-lab:fedora45-11.9.1; then
     podman build -t localhost/kipuka-lab:fedora45-11.9.1 -f Containerfile .
   fi
@@ -72,6 +139,7 @@ provision() {
   if [[ $LAB_HSM == 0 ]]; then seal ds.pw admin.pw reader.pw client.pw; fi
   bash scripts/provision-kra.sh
   health kra
+  if [[ $LAB_PQC == 1 ]]; then (source scripts/finalize-pqc.sh); return; fi
   podman cp .build/kipuka lab-est:/usr/local/bin/kipuka
   podman cp .build/hoike lab-ocsp:/usr/local/bin/hoike
   podman cp config/kipuka.toml lab-est:/etc/kipuka.toml
@@ -93,7 +161,13 @@ status() {
     podman inspect --format '{{.Name}}  {{.Config.Hostname}}  {{.State.Health.Status}}' "lab-$role"
   done
   for target in pki.kipuka.localhost:18443/ca/admin/ca/getStatus kra.kipuka.localhost:19443/kra/admin/kra/getStatus est.kipuka.localhost:9443/.well-known/est/cacerts; do
-    curl --noproxy '*' --cacert .state/ca.pem --max-time 10 -fsS -o /dev/null -w "HTTPS %{http_code} $target\n" "https://$target"
+    if [[ $LAB_PQC == 1 ]]; then
+      # Asked from inside the pod: the host's TLS library may not know ML-DSA
+      # or the hybrid key exchange.
+      podman exec lab-ca curl --noproxy '*' --cacert /opt/lab-ca.pem --max-time 10 -fsS -o /dev/null -w "HTTPS %{http_code} $target\n" "https://$target"
+    else
+      curl --noproxy '*' --cacert .state/ca.pem --max-time 10 -fsS -o /dev/null -w "HTTPS %{http_code} $target\n" "https://$target"
+    fi
   done
 }
 start() {
@@ -128,14 +202,36 @@ case "${1:-status}" in
     podman stop -t 20 lab-est lab-ocsp lab-kra lab-ca; podman stop -t 20 lab-ds
     if [[ $LAB_HSM_SHARED == 1 ]]; then podman stop -t 20 lab-hsm; fi ;;
   status) status ;;
-  keygen) bash scripts/keygen.sh ;;
-  revocation) podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
+  keygen)
+    if [[ $LAB_PQC == 1 ]]; then
+      echo "No server-side key generation on a post-quantum stack: Dogtag generates and archives only RSA and EC keys, and Kryoptic cannot unwrap ML-KEM keys. See docs/topologies.md." >&2
+      exit 64
+    fi
+    bash scripts/keygen.sh ;;
+  enroll)
+    [[ $LAB_PQC == 1 ]] || { echo "enroll is a post-quantum check: add --pqc" >&2; exit 64; }
+    bash scripts/enroll.sh ;;
+  pqc)
+    [[ $LAB_PQC == 1 ]] || { echo "pqc is a post-quantum check: add --pqc" >&2; exit 64; }
+    bash scripts/pqc.sh ;;
+  revocation)
+    if [[ $LAB_PQC == 1 ]]; then bash scripts/enroll.sh revocation
+    else podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py; fi ;;
   tokens)
     [[ $LAB_HSM == 1 ]] || { echo "Use ./lab --kryoptic tokens or ./lab --nethsm tokens" >&2; exit 64; }
     for role in ds ca kra est ocsp; do
       podman exec -i "lab-$role" bash -s -- "$role" <scripts/check-token.sh
     done ;;
-  test) status; bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py ;;
+  test)
+    status
+    if [[ $LAB_PQC == 1 ]]; then
+      # No server-side key generation here (see keygen above).
+      bash scripts/enroll.sh
+      bash scripts/enroll.sh revocation
+      bash scripts/pqc.sh
+    else
+      bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py
+    fi ;;
   logs) case "${2:-}" in ds|ca|kra|est|ocsp|hsm) podman logs --tail 80 "lab-$2" ;; *) exit 64 ;; esac ;;
-  *) echo "Usage: ./lab [--kryoptic|--nethsm] {build|up|start|stop|status|keygen|revocation|test|tokens|logs ROLE}" >&2; exit 64 ;;
+  *) echo "Usage: ./lab [--kryoptic|--nethsm] [--pqc] {build|up|start|stop|status|keygen|enroll|revocation|pqc|test|tokens|logs ROLE}" >&2; exit 64 ;;
 esac

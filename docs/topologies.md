@@ -18,6 +18,21 @@ state directory.
 
 Roles are `ds`, `ca`, `kra`, `est` and `ocsp`. All ports bind to `127.0.0.1`.
 
+Both HSM topologies also have a post-quantum form, selected by adding `--pqc`.
+These are separate stacks again, with their own names:
+
+| | Embedded HSM, post-quantum | Shared HSM, post-quantum |
+|---|---|---|
+| Command | `./lab --kryoptic --pqc <cmd>` | `./lab --nethsm --pqc <cmd>` |
+| Pod | `kipuka-hsm-pqc` | `kipuka-nethsm-pqc` |
+| Containers | `hsmq-<role>` | `nethsmq-<role>`, plus `nethsmq-hsm` |
+| Volumes | `hsmqstack-*` | `nethsmqstack-*` |
+| State directory | `.state-hsm-pqc` | `.state-nethsm-pqc` |
+| CA / KRA / EST / OCSP ports | 48443 / 49443 / 49444 / 42560 | 58443 / 59443 / 59444 / 52560 |
+| Image | `kryoptic-11.10.1` | `kryoptic-11.10.1`, HSM `nethsm-11.10.1` |
+
+There is no post-quantum plain stack. See [Post-quantum stacks](#post-quantum-stacks).
+
 ## Commands
 
 Every topology takes the same commands:
@@ -31,6 +46,11 @@ Every topology takes the same commands:
 ./lab --nethsm stop
 ./lab --nethsm logs kra
 ```
+
+The post-quantum stacks have no `keygen`. They add `enroll` (EST enrollment of
+an ML-DSA key) and `pqc` (key types on every token, every certificate, and what
+each TLS listener accepts). `test` runs `status`, `enroll`, `revocation` and
+`pqc` there.
 
 The first `up` needs `AGE_RECIPIENT` set to your age public key. Secrets in the
 state directory are encrypted to it. A later `up` or `start` reads the matching
@@ -79,10 +99,61 @@ a sealed per-role vault (`scripts/vault.py`) whose wrap key never leaves the
 HSM. An edit made in a running container is lost on restart unless it is sealed
 again. Make lasting changes in `scripts/finalize.sh`, before its snapshot step.
 
-The directory server's LDAPS key is the one private key not on the HSM. 389-DS
-fails to start TLS with its key on a Kryoptic token, so the key stays in the
-instance's NSS softoken, which exists on disk only inside the sealed vault. The
-`LAB-ds` partition holds only the vault's wrap key.
+On the classical HSM stacks a few private keys are not on the HSM. The
+directory server's LDAPS key stays in the instance's NSS softoken, which exists
+on disk only inside the sealed vault; the `LAB-ds` partition holds only the
+vault's wrap key. hoike's bundle seal key (`seal.key`), kipuka's Dogtag agent
+key (`agent.key`) and the administrator's PKCS #12 are files on tmpfs, and on
+disk only inside each role's sealed vault, which is on a podman volume. The
+state directory does not hold them, so a copy of `.state-hsm` is not a backup
+of these keys. On the post-quantum stacks all of these are on tokens.
+
+## Post-quantum stacks
+
+Every key the lab holds is post-quantum and on a token:
+
+- Signing keys are ML-DSA-65: the CA, every TLS server and client certificate,
+  OCSP responses, hoike's bundle seal, kipuka's Dogtag agent and the Dogtag
+  administrator (`lab-admin` on `LAB-ca`).
+- The KRA transport and storage keys are ML-KEM-768.
+- TLS is 1.3 only with the hybrid group `X25519MLKEM768`. Classical groups,
+  finite-field groups and TLS 1.2 are refused.
+
+The key exchange is hybrid, not pure ML-KEM, because NSS does not offer pure
+`MLKEM768` for TLS. The X25519 share is ephemeral; it is not a key the lab
+holds. The `pqc` check reports the hybrid and does not fail on it.
+
+There is no server-side key generation, so `./lab <variant> --pqc keygen` is
+refused. Three things stand in the way:
+
+1. Dogtag generates only RSA and EC keys on the server.
+2. The KRA archives only ML-KEM keys, so a client's ML-DSA key cannot be
+   archived either.
+3. Kryoptic 1.5.5 cannot unwrap an ML-KEM private key, so the one case Dogtag
+   supports fails on the HSM.
+
+The KRA still installs and runs with its keys on the HSM. Clients generate
+their own ML-DSA keys and enroll through EST.
+
+Two things are outside the check. OCSP is served over plain HTTP, as OCSP
+usually is; the responses are signed with ML-DSA-65. Lab state is encrypted
+with `age` to an X25519 recipient, which is the operator's key, not the lab's.
+
+The checks act as an outside client. `enroll` and `revocation` make a disposable
+ML-DSA client key on tmpfs in the CA container and remove it when they exit.
+Its certificate comes from `caMLDSAServerCert`, because kipuka accepts an ML-DSA
+client certificate only with a subjectAltName and the client-auth usage.
+
+kipuka and hoike are built from the commits pinned in `lab`
+(`PQC_KIPUKA_COMMIT`, `PQC_HOIKE_COMMIT`) into `.build/kipuka-pqc` and
+`.build/hoike-pqc`. After changing a pin, delete the matching binary so the
+next `up` builds it again. A stack that is already provisioned keeps the binary
+it was given: the binaries are copied into the containers only when a stack is
+provisioned.
+
+The Fedora release under the post-quantum image and the kipuka build is
+`PQC_FEDORA` in `lab`. kipuka links OpenSSL dynamically, so both use the same
+release; after changing it, delete `.build/kipuka-pqc`.
 
 ## Patches for Kryoptic
 
@@ -90,6 +161,11 @@ Both HSM images rebuild JSS and two Dogtag KRA classes with the patches in
 `patches/`. Without them, EST server-side key generation fails on Kryoptic.
 `patches/README.md` explains each change. `./lab` labels HSM images with a
 checksum of the patches and rebuilds an image whose label does not match.
+
+The post-quantum image applies no JSS or Dogtag patch. Dogtag 11.10.1 installs
+with ML-DSA and ML-KEM keys on Kryoptic as shipped, and the patches serve
+server-side key generation, which those stacks do not have. It does rebuild NSS
+with one policy patch; see `patches/README.md`.
 
 ## Debugging PKCS #11 on the shared stack
 

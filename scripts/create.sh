@@ -10,7 +10,7 @@ podman pod create --name kipuka-stack --share=net,ipc \
 create_hsm() {
   podman create --name "lab-hsm" --hostname "hsm.kipuka.localhost" --pod kipuka-stack --init \
     --tmpfs /run:rw,nodev,nosuid,mode=755 --tmpfs /tmp:rw,nodev,nosuid,mode=1777 \
-    -e LAB_HSM=1 -v "stack-hsm-token:/var/lib/token" -v "stack-hsm-sock:/run/hsm" \
+    -e LAB_HSM=1 -e "LAB_PQC=${LAB_PQC:-0}" -v "stack-hsm-token:/var/lib/token" -v "stack-hsm-sock:/run/hsm" \
     --health-cmd "/opt/health hsm" --health-interval=30s --health-timeout=12s \
     --health-start-period=300s --entrypoint /opt/scripts/entrypoint \
     localhost/kipuka-lab:nethsm-11.9.1 hsm
@@ -43,6 +43,8 @@ create() {
     else
       set -- -e LAB_HSM=1 -v "stack-$role-token:/var/lib/token" -v "stack-$role-vault:/var/lib/vault" "$@"
     fi
+    # Scripts run with podman exec read LAB_PQC from the container.
+    set -- -e "LAB_PQC=${LAB_PQC:-0}" "$@"
     case $role in
       ca|kra) set -- --tmpfs /etc/pki:rw,mode=755 --tmpfs /root:rw,mode=700 "$@" ;;
       # The DS instance config (with its softoken TLS key) lives on tmpfs and
