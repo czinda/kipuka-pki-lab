@@ -59,6 +59,13 @@ stacks:
 Both patches are candidates for dogtagpki/jss and dogtagpki/pki. Check each
 project's AI contribution policy before submitting.
 
+## The post-quantum images
+
+The 11.10.1 images apply neither the JSS nor the Dogtag patch. Both serve EST
+server-side key generation, and the post-quantum stacks have none: Dogtag
+11.10.1 installs a CA and KRA with ML-DSA and ML-KEM keys on Kryoptic as
+shipped. See "Post-quantum stacks" in `docs/topologies.md`.
+
 ## NSS, in the post-quantum image only
 
 `nss-ffdhe-policy.patch` (NSS 3.135), built by `Containerfile.pqc`.

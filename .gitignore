@@ -8,5 +8,7 @@
 __pycache__/
 .state-hsm/
 .state-nethsm/
+.state-hsm-pqc/
+.state-nethsm-pqc/
 .build/nethsm/
 .superpowers/

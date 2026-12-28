@@ -66,10 +66,23 @@ jobs:
         include:
           - variant: plain
             flag: ""
+            pqc: false
           - variant: kryoptic
             flag: --kryoptic
+            pqc: false
           - variant: nethsm
             flag: --nethsm
+            pqc: false
+            hsm: nethsm-hsm
+          # Post-quantum stacks: no server-side key generation, so `test`
+          # (status, enroll, revocation, pqc) stands in for keygen.
+          - variant: kryoptic-pqc
+            flag: --kryoptic --pqc
+            pqc: true
+          - variant: nethsm-pqc
+            flag: --nethsm --pqc
+            pqc: true
+            hsm: nethsmq-hsm
     steps:
       - uses: actions/checkout@v4
 
@@ -97,13 +110,20 @@ jobs:
         run: ./lab ${{ matrix.flag }} tokens
 
       - name: Server-side key generation with KRA archival
+        if: ${{ !matrix.pqc }}
         run: ./lab ${{ matrix.flag }} keygen
 
       - name: Status
+        if: ${{ !matrix.pqc }}
         run: ./lab ${{ matrix.flag }} status
 
       - name: Revocation through OCSP
+        if: ${{ !matrix.pqc }}
         run: ./lab ${{ matrix.flag }} revocation
+
+      - name: Post-quantum checks
+        if: ${{ matrix.pqc }}
+        run: ./lab ${{ matrix.flag }} test
 
       # Each variant reads the identity at a different point in `start`, and
       # anything that runs first can drain stdin. The plain stack once lost
@@ -112,19 +132,19 @@ jobs:
         run: |
           ./lab ${{ matrix.flag }} stop
           ./lab ${{ matrix.flag }} start --identity-stdin < "$RUNNER_TEMP/identity.txt"
-          ./lab ${{ matrix.flag }} keygen
+          ./lab ${{ matrix.flag }} ${{ matrix.pqc && 'test' || 'keygen' }}
 
       - name: Token and vault checks after the unlock
         if: matrix.variant != 'plain'
         run: ./lab ${{ matrix.flag }} tokens
 
       - name: Restart the shared HSM
-        if: matrix.variant == 'nethsm'
+        if: ${{ matrix.hsm }}
         run: |
-          podman stop -t 20 nethsm-hsm
-          ./lab --nethsm start --identity-stdin < "$RUNNER_TEMP/identity.txt"
-          ./lab --nethsm tokens
-          ./lab --nethsm keygen
+          podman stop -t 20 ${{ matrix.hsm }}
+          ./lab ${{ matrix.flag }} start --identity-stdin < "$RUNNER_TEMP/identity.txt"
+          ./lab ${{ matrix.flag }} tokens
+          ./lab ${{ matrix.flag }} ${{ matrix.pqc && 'test' || 'keygen' }}
 
       - name: Container state and logs
         if: always()
