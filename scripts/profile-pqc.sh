@@ -19,3 +19,29 @@ fi
 # Shipped, but disabled: used for agent and client certificates.
 sed -i -e 's/^enable=.*/enable=true/' profiles/ca/caMLDSAUserCert.cfg
 grep -q '^enable=true$' profiles/ca/caMLDSAUserCert.cfg
+# hoike accepts only the key identifier, key usage and basic constraints
+# extensions on a bundle seal certificate. Clone the OCSP profile without
+# its access, extended key usage and no-check extensions, and add key usage.
+cp -p profiles/ca/caMLDSAOCSPCert.cfg profiles/ca/caMLDSASealCert.cfg
+sed -i -E \
+ -e 's/^name=.*/name=Kipuka bundle seal certificate with an ML-DSA key/' \
+ -e 's/^(policyset\.ocspCertSet\.list=).*/\11,2,3,4,9,10/' \
+ -e '/^policyset\.ocspCertSet\.(5|6|8)\./d' \
+ profiles/ca/caMLDSASealCert.cfg
+{
+ p=policyset.ocspCertSet.10
+ echo "$p.constraint.class_id=noConstraintImpl"
+ echo "$p.constraint.name=No Constraint"
+ echo "$p.default.class_id=keyUsageExtDefaultImpl"
+ echo "$p.default.name=Key Usage Default"
+ echo "$p.default.params.keyUsageCritical=true"
+ echo "$p.default.params.keyUsageDigitalSignature=true"
+ for usage in NonRepudiation KeyEncipherment DataEncipherment KeyAgreement KeyCertSign CrlSign EncipherOnly DecipherOnly; do
+  echo "$p.default.params.keyUsage$usage=false"
+ done
+} >>profiles/ca/caMLDSASealCert.cfg
+if ! grep -q '^profile.caMLDSASealCert.class_id=' conf/CS.cfg; then
+ sed -i '/^profile.list=/s/$/,caMLDSASealCert/' conf/CS.cfg
+ echo 'profile.caMLDSASealCert.class_id=caEnrollImpl' >>conf/CS.cfg
+ echo "profile.caMLDSASealCert.config=$PWD/profiles/ca/caMLDSASealCert.cfg" >>conf/CS.cfg
+fi

@@ -21,14 +21,21 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir "$work/src"
-# The source repository is public: use the GitHub CLI when it is logged in,
-# otherwise fetch the same tarball anonymously.
-if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
-    gh api "repos/czinda/hoike/tarball/$commit" > "$work/source.tar.gz"
+# A commit that exists in a local checkout (HOIKE_REPO, default ../hoike) is
+# taken from there, so an unpublished commit can be built. Otherwise the
+# source repository is public: use the GitHub CLI when it is logged in, or
+# fetch the same tarball anonymously.
+repo="${HOIKE_REPO:-$here/../../hoike}"
+if git -C "$repo" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    git -C "$repo" archive "$commit" | tar -x -C "$work/src"
 else
-    curl -fsSL --retry 3 -o "$work/source.tar.gz" "https://codeload.github.com/czinda/hoike/tar.gz/$commit"
+    if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+        gh api "repos/czinda/hoike/tarball/$commit" > "$work/source.tar.gz"
+    else
+        curl -fsSL --retry 3 -o "$work/source.tar.gz" "https://codeload.github.com/czinda/hoike/tar.gz/$commit"
+    fi
+    tar -xzf "$work/source.tar.gz" --strip-components=1 -C "$work/src"
 fi
-tar -xzf "$work/source.tar.gz" --strip-components=1 -C "$work/src"
 regression=""
 if [[ $patched == 1 ]]; then
     (cd "$work/src" && patch -p1 < "$here/revoked-on.patch")

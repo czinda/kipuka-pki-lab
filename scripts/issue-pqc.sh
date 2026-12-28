@@ -21,7 +21,8 @@ if [[ ${1:-} == --issue ]]; then
   install -m 600 -o pkiuser "$csr" /run/token/issue.csr
   trap 'rm -f /run/token/issue.csr /run/token/issue.pem' EXIT
   admin ca-cert-issue --profile "$profile" --csr-file /run/token/issue.csr --output-file /run/token/issue.pem >/dev/null
-  install -m 600 /run/token/issue.pem "$out"
+  # Dogtag writes CRLF line endings, which strict PEM readers refuse.
+  openssl x509 -in /run/token/issue.pem -out "$out"
   openssl verify -CAfile /opt/lab-ca.pem "$out"
 else
   admin "$@"

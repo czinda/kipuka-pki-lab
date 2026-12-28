@@ -235,6 +235,38 @@ def tls(host, port):
         report("OK" if refused else "FAIL", where, f"{label} {'refused' if refused else 'ACCEPTED'}")
 
 
+def ocsp_response():
+    """The responder answers over plain HTTP; what must be post-quantum is the signature."""
+    from cryptography.x509 import ocsp
+    where = "OCSP http://ocsp.kipuka.localhost:2560/ocsp"
+    import tempfile
+    with tempfile.NamedTemporaryFile() as saved:
+        subprocess.run(
+            ["openssl", "ocsp", "-issuer", "/opt/lab-ca.pem", "-cert", "/run/lab/responder.pem",
+             "-url", "http://ocsp.kipuka.localhost:2560/ocsp", "-timeout", "10",
+             "-respout", saved.name, "-noverify"],
+            capture_output=True, timeout=30)
+        der = saved.read()
+    try:
+        response = ocsp.load_der_ocsp_response(der)
+        status = response.certificate_status.name
+        signature = response.signature_algorithm_oid.dotted_string
+    except Exception as error:  # no answer, or not a successful response
+        report("FAIL", where, f"no usable response: {error}")
+        return
+    good = status == "GOOD" and signature == ML_DSA_65
+    report("OK" if good else "FAIL", where,
+           f"status {status}, signed with {NAMES.get(signature, signature)}")
+    for cert in response.certificates:
+        check_cert("OCSP responder certificate", cert)
+    verified = subprocess.run(
+        ["openssl", "ocsp", "-issuer", "/opt/lab-ca.pem", "-cert", "/run/lab/responder.pem",
+         "-url", "http://ocsp.kipuka.localhost:2560/ocsp", "-CAfile", "/opt/lab-ca.pem", "-timeout", "10"],
+        capture_output=True, text=True, timeout=30)
+    ok = "Response verify OK" in verified.stdout + verified.stderr
+    report("OK" if ok else "FAIL", where, "response verifies against the lab CA" if ok else "response does not verify")
+
+
 def kra_config(kinds):
     for label in ("kra_transport", "kra_storage"):
         good = kinds.get(label) == ML_KEM_768
@@ -266,4 +298,6 @@ if ROLE == "ca":
     repository()
 if ROLE in LISTENERS:
     tls(*LISTENERS[ROLE])
+if ROLE == "ocsp":
+    ocsp_response()
 sys.exit(1 if failed else 0)

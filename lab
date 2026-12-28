@@ -14,8 +14,8 @@ pqc_image_current() {
 }
 # Post-quantum builds of kipuka and hoike. Empty until those projects carry the
 # changes the stacks need (see docs/superpowers/plans/2026-12-25-pqc-hsm-variant.md).
-PQC_KIPUKA_COMMIT=""
-PQC_HOIKE_COMMIT=""
+PQC_KIPUKA_COMMIT="d6478db4b7962aade82f677f90e8ec3645d6cc34"
+PQC_HOIKE_COMMIT="6dfb107da82147d13b853ea45df496ba9113205e"
 hsm_image_current() {
   [[ $(podman image inspect --format '{{index .Labels "kipuka.hsm-patches"}}' "$1" 2>/dev/null) == "$(hsm_patch_id)" ]]
 }
@@ -53,7 +53,7 @@ if [[ $pqc == 1 ]]; then
     if [[ -z $PQC_KIPUKA_COMMIT ]]; then
       echo "No post-quantum kipuka build is pinned yet; skipping .build/kipuka-pqc" >&2
     elif [[ ! -x .build/kipuka-pqc ]]; then
-      KIPUKA_COMMIT=$PQC_KIPUKA_COMMIT KIPUKA_PATCH=none KIPUKA_OUTPUT=$PWD/.build/kipuka-pqc bash build-kipuka/build.sh
+      KIPUKA_COMMIT=$PQC_KIPUKA_COMMIT KIPUKA_BUILDER=fedora KIPUKA_OUTPUT=$PWD/.build/kipuka-pqc bash build-kipuka/build.sh
     fi
     if [[ -z $PQC_HOIKE_COMMIT ]]; then
       echo "No post-quantum hoike build is pinned yet; skipping .build/hoike-pqc" >&2

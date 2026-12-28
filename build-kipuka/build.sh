@@ -8,6 +8,11 @@ patched=1
 if [[ ${KIPUKA_PATCH:-} == none ]]; then patched=0; fi
 repo="${KIPUKA_REPO:-$here/../../kipuka}"
 out="${KIPUKA_OUTPUT:-$here/../.build/kipuka}"
+# KIPUKA_BUILDER=fedora builds on the stack images' own base. The post-quantum
+# build links OpenSSL dynamically, so it must be built against the OpenSSL the
+# containers run.
+image=quay.io/hummingbird/rust:latest-builder toolchain=""
+if [[ ${KIPUKA_BUILDER:-} == fedora ]]; then image=quay.io/fedora/fedora:45 toolchain="cargo rust gcc"; fi
 name="kipuka-builder-$$"
 # Podman on macOS shares /private/tmp with its VM; elsewhere use /tmp.
 tmproot=/tmp
@@ -25,14 +30,14 @@ if podman container exists "$name"; then
   echo "$name already exists; inspect and remove the prior build container first." >&2
   exit 1
 fi
-podman create --name "$name" --entrypoint /bin/sh quay.io/hummingbird/rust:latest-builder -c 'sleep infinity'
+podman create --name "$name" --entrypoint /bin/sh "$image" -c 'sleep infinity'
 trap 'podman rm -f "$name" >/dev/null; rm -rf "$work"' EXIT
 podman start "$name"
 podman exec "$name" mkdir -p /work
 podman cp "$work/src/." "$name:/work"
-podman exec -e PATCHED="$patched" "$name" /bin/sh -c '
+podman exec -e PATCHED="$patched" -e TOOLCHAIN="$toolchain" "$name" /bin/sh -c '
   set -e
-  dnf -y install krb5-devel sqlite-devel gcc-c++ make cmake pkgconf-pkg-config clang
+  dnf -y install $TOOLCHAIN openssl-devel krb5-devel sqlite-devel gcc-c++ make cmake pkgconf-pkg-config clang
   cd /work
   export CARGO_BUILD_JOBS=3
   if [ "$PATCHED" = 1 ]; then cargo test --locked -p kipuka-dogtag approval_nonce_tests; fi

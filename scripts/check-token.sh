@@ -47,11 +47,25 @@ case "$1" in
     expected=1
     grep -q 'key_file = "pkcs11:token=LAB-est;' /etc/kipuka.toml
     [[ ! -e /run/lab/server.key ]]
+    if [[ ${LAB_PQC:-0} == 1 ]]; then
+      # The agent key is on the token too, and the listener is post-quantum only.
+      expected=2
+      grep -q '^agent_key_file = "pkcs11:token=LAB-est;' /etc/kipuka.toml
+      grep -q '^pqc_only = true$' /etc/kipuka.toml
+      [[ ! -e /run/lab/agent.key ]]
+    fi
     ;;
   ocsp)
     expected=1
     grep -q '^type = "pkcs11"' /run/lab/hoike.toml
     [[ ! -e /run/lab/responder.key ]]
+    if [[ ${LAB_PQC:-0} == 1 ]]; then
+      # Post-quantum: the bundle seal key is on the token as well.
+      expected=2
+      [[ $(grep -c '^type = "pkcs11"' /run/lab/hoike.toml) == 2 ]]
+      ! grep -q '^seal_key' /run/lab/hoike.toml
+      [[ ! -e /run/lab/seal.key ]]
+    fi
     ;;
   *) exit 64 ;;
 esac
