@@ -35,6 +35,14 @@ VARIANTS = {
         "../../.state-nethsm-pqc", "11.10.1",
     ),
 }
+# Embedded-HSM stacks with every system key at one RSA size (./lab --kryoptic --rsa BITS).
+for _bits, _band in (("2048", "20"), ("3072", "23"), ("4096", "26")):
+    _b = int(_band)
+    VARIANTS[f"kryoptic-rsa{_bits}"] = (
+        f".build/kryoptic-rsa{_bits}", f"rsa{_bits}-", f"kipuka-hsm-rsa{_bits}", f"rsa{_bits}stack-",
+        {"18443": f"{_b}443", "19443": f"{_b + 1}443", "9443": f"{_b + 1}444", "2560": f"{_b + 2}560"},
+        f"../../.state-hsm-rsa{_bits}", "11.9.1",
+    )
 
 REWRITE_SCRIPTS = {"lab", "create.sh", "lib.sh", "kryoptic.sh", "finalize.sh",
                    "keygen.sh", "provision-ca.sh", "provision-kra.sh", "hsm.sh",

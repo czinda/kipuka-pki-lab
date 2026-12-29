@@ -62,7 +62,7 @@ if pqc:
     digest = None
 else:
     ctx.load_cert_chain("agent.pem", "agent.key")
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=int(os.environ.get("LAB_RSA_BITS") or 2048))
     digest = hashes.SHA256()
 client = urllib.request.build_opener(
     urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)

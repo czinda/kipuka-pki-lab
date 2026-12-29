@@ -49,6 +49,14 @@ pki_${tag}_key_size=65
 pki_${tag}_signing_algorithm=ML-DSA-65"
     done
 fi
+if [[ -n ${LAB_RSA_BITS:-} ]]; then
+    for tag in storage transport audit_signing sslserver subsystem admin; do
+        key_settings="$key_settings
+pki_${tag}_key_type=rsa
+pki_${tag}_key_algorithm=SHA256withRSA
+pki_${tag}_key_size=$LAB_RSA_BITS"
+    done
+fi
 if [[ ${LAB_HSM:-0} == 1 ]]; then
     export KRYOPTIC_CONF=/etc/kryoptic-lab.conf
     # Dogtag 11.10.1 sets the trust flags itself.

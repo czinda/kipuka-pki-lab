@@ -4,6 +4,8 @@ cd "$(dirname "$0")"
 export LAB_HSM=0
 export LAB_HSM_SHARED=0
 export LAB_PQC=0
+# RSA size for every system key on an --rsa stack; empty leaves Dogtag defaults.
+export LAB_RSA_BITS=
 # HSM images carry a checksum of patches/ and their Containerfile as a label,
 # so an image built from older patches (or none) is rebuilt.
 hsm_patch_id() { cat patches/jss-*.patch patches/pki-*.patch Containerfile.kryoptic Containerfile.nethsm | cksum | cut -d' ' -f1; }
@@ -22,11 +24,13 @@ PQC_HOIKE_COMMIT="6dfb107da82147d13b853ea45df496ba9113205e"
 hsm_image_current() {
   [[ $(podman image inspect --format '{{index .Labels "kipuka.hsm-patches"}}' "$1" 2>/dev/null) == "$(hsm_patch_id)" ]]
 }
-# Leading flags, in any order: one topology, and optionally --pqc.
-variant="" pqc=0
-while [[ ${1:-} == --kryoptic || ${1:-} == --nethsm || ${1:-} == --pqc ]]; do
+# Leading flags, in any order: one topology, and optionally --pqc or --rsa BITS.
+variant="" pqc=0 rsa=""
+while [[ ${1:-} == --kryoptic || ${1:-} == --nethsm || ${1:-} == --pqc || ${1:-} == --rsa ]]; do
   if [[ $1 == --pqc ]]; then
     pqc=1
+  elif [[ $1 == --rsa ]]; then
+    case ${2:-} in 2048|3072|4096) rsa=$2; shift ;; *) echo "--rsa takes 2048, 3072 or 4096" >&2; exit 64 ;; esac
   elif [[ -n $variant ]]; then
     echo "Choose one of --kryoptic and --nethsm" >&2; exit 64
   else
@@ -36,6 +40,10 @@ while [[ ${1:-} == --kryoptic || ${1:-} == --nethsm || ${1:-} == --pqc ]]; do
 done
 if [[ $pqc == 1 && -z $variant ]]; then
   echo "--pqc needs --kryoptic or --nethsm; there is no post-quantum software-token stack" >&2
+  exit 64
+fi
+if [[ -n $rsa && ( $pqc == 1 || $variant != kryoptic ) ]]; then
+  echo "--rsa needs --kryoptic and cannot be combined with --pqc" >&2
   exit 64
 fi
 if [[ $pqc == 1 ]]; then
@@ -70,13 +78,19 @@ if [[ $pqc == 1 ]]; then
   exec bash lab "$pqc_entry" "$@"
 elif [[ $variant == kryoptic ]]; then
   umask 077
-  mkdir -p .state-hsm .build
+  mkdir -p ".state-hsm${rsa:+-rsa$rsa}" .build
   if [[ ${1:-} == up || ${1:-} == build ]]; then
     ./lab build
     if ! hsm_image_current localhost/kipuka-lab:kryoptic-11.9.1; then
       podman build --label "kipuka.hsm-patches=$(hsm_patch_id)" -t localhost/kipuka-lab:kryoptic-11.9.1 -f Containerfile.kryoptic .
     fi
     if [[ $1 == build ]]; then exit 0; fi
+  fi
+  if [[ -n $rsa ]]; then
+    # Its own pod, volumes, ports and state, so it runs beside the other stacks.
+    python3 scripts/render.py "kryoptic-rsa$rsa"
+    cd ".build/kryoptic-rsa$rsa"
+    exec bash lab --rendered-rsa "$rsa" "$@"
   fi
   python3 scripts/render.py
   cd .build/kryoptic
@@ -100,6 +114,10 @@ elif [[ $variant == nethsm ]]; then
 elif [[ ${1:-} == --rendered ]]; then
   shift
   export LAB_HSM=1
+  source scripts/kryoptic.sh
+elif [[ ${1:-} == --rendered-rsa ]]; then
+  export LAB_HSM=1 LAB_RSA_BITS=$2
+  shift 2
   source scripts/kryoptic.sh
 elif [[ ${1:-} == --rendered-nethsm ]]; then
   shift
@@ -233,5 +251,5 @@ case "${1:-status}" in
       bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py
     fi ;;
   logs) case "${2:-}" in ds|ca|kra|est|ocsp|hsm) podman logs --tail 80 "lab-$2" ;; *) exit 64 ;; esac ;;
-  *) echo "Usage: ./lab [--kryoptic|--nethsm] [--pqc] {build|up|start|stop|status|keygen|enroll|revocation|pqc|test|tokens|logs ROLE}" >&2; exit 64 ;;
+  *) echo "Usage: ./lab [--kryoptic|--nethsm] [--pqc|--rsa BITS] {build|up|start|stop|status|keygen|enroll|revocation|pqc|test|tokens|logs ROLE}" >&2; exit 64 ;;
 esac

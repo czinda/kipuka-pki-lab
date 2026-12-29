@@ -34,6 +34,7 @@ a post-quantum form of the two HSM ones:
 | `./lab --nethsm` | Shared HSM | One Kryoptic container (`nethsm-hsm`) serving five partitions over a p11-kit unix socket |
 | `./lab --kryoptic --pqc` | Embedded HSM, post-quantum | As embedded, with ML-DSA and ML-KEM keys only (`hsmq-*`) |
 | `./lab --nethsm --pqc` | Shared HSM, post-quantum | As shared, with ML-DSA and ML-KEM keys only (`nethsmq-*`) |
+| `./lab --kryoptic --rsa BITS` | Embedded HSM, fixed RSA size | As embedded, with every RSA system key at 2048, 3072 or 4096 bits (`rsaBITS-*`) |
 
 Each topology has its own pod, container names, volumes, ports and state
 directory, so all of them can run together. See

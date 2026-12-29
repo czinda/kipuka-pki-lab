@@ -10,5 +10,6 @@ __pycache__/
 .state-nethsm/
 .state-hsm-pqc/
 .state-nethsm-pqc/
+.state-hsm-rsa*/
 .build/nethsm/
 .superpowers/

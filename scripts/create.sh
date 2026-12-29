@@ -44,7 +44,7 @@ create() {
       set -- -e LAB_HSM=1 -v "stack-$role-token:/var/lib/token" -v "stack-$role-vault:/var/lib/vault" "$@"
     fi
     # Scripts run with podman exec read LAB_PQC from the container.
-    set -- -e "LAB_PQC=${LAB_PQC:-0}" "$@"
+    set -- -e "LAB_PQC=${LAB_PQC:-0}" -e "LAB_RSA_BITS=${LAB_RSA_BITS:-}" "$@"
     case $role in
       ca|kra) set -- --tmpfs /etc/pki:rw,mode=755 --tmpfs /root:rw,mode=700 "$@" ;;
       # The DS instance config (with its softoken TLS key) lives on tmpfs and
