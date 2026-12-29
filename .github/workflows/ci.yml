@@ -35,7 +35,9 @@ jobs:
           python3 scripts/render.py nethsm
           python3 scripts/render.py kryoptic-pqc
           python3 scripts/render.py nethsm-pqc
+          for bits in 2048 3072 4096; do python3 scripts/render.py "kryoptic-rsa$bits"; done
           trees=".build/kryoptic .build/nethsm .build/kryoptic-pqc .build/nethsm-pqc"
+          trees="$trees .build/kryoptic-rsa2048 .build/kryoptic-rsa3072 .build/kryoptic-rsa4096"
           for t in $trees; do bash -n "$t/lab"; done
           # Rendered trees must not keep plain-stack names.
           # A podman command that still says lab-$role would act on the plain stack.

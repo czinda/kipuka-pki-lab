@@ -33,6 +33,26 @@ These are separate stacks again, with their own names:
 
 There is no post-quantum plain stack. See [Post-quantum stacks](#post-quantum-stacks).
 
+The embedded HSM topology also has fixed-size RSA forms, selected by adding
+`--rsa 2048`, `--rsa 3072` or `--rsa 4096`. Without the flag the installer's
+default key sizes apply. With it, the CA signing, audit, TLS server, subsystem
+and administrator keys, the KRA storage and transport keys, the DS and EST
+server keys and the subscriber key that `revocation` enrolls are all RSA of
+that size. The OCSP responder key stays P-256, as on the other classical
+stacks. These stacks exist to compare key sizes, so each is separate again:
+
+| | RSA 2048 | RSA 3072 | RSA 4096 |
+|---|---|---|---|
+| Command | `./lab --kryoptic --rsa 2048 <cmd>` | `./lab --kryoptic --rsa 3072 <cmd>` | `./lab --kryoptic --rsa 4096 <cmd>` |
+| Pod | `kipuka-hsm-rsa2048` | `kipuka-hsm-rsa3072` | `kipuka-hsm-rsa4096` |
+| Containers | `rsa2048-<role>` | `rsa3072-<role>` | `rsa4096-<role>` |
+| Volumes | `rsa2048stack-*` | `rsa3072stack-*` | `rsa4096stack-*` |
+| State directory | `.state-hsm-rsa2048` | `.state-hsm-rsa3072` | `.state-hsm-rsa4096` |
+| CA / KRA / EST / OCSP ports | 20443 / 21443 / 21444 / 22560 | 23443 / 24443 / 24444 / 25560 | 26443 / 27443 / 27444 / 28560 |
+| Image | `kryoptic-11.9.1` | `kryoptic-11.9.1` | `kryoptic-11.9.1` |
+
+`--rsa` needs `--kryoptic` and cannot be combined with `--pqc`.
+
 ## Commands
 
 Every topology takes the same commands:

@@ -24,7 +24,7 @@ if [[ ${LAB_HSM:-0} == 1 ]]; then
 fi
 openssl verify -CAfile ca.pem responder.pem agent.pem
 for name in ds est; do
-  openssl req -new -newkey rsa:2048 -noenc -keyout server.key -out server.csr -subj "/O=Kipuka Lab/CN=$name.kipuka.localhost" 2>/dev/null
+  openssl req -new -newkey "rsa:${LAB_RSA_BITS:-2048}" -noenc -keyout server.key -out server.csr -subj "/O=Kipuka Lab/CN=$name.kipuka.localhost" 2>/dev/null
   python3 /opt/scripts/issue.py
   openssl verify -CAfile ca.pem -verify_hostname "$name.kipuka.localhost" server.pem
   if [[ $name == ds ]]; then
