@@ -11,12 +11,13 @@ if [[ $LAB_HSM == 0 ]]; then
 # Hold a short-lived, encrypted copy over the CA restart. Only ciphertext goes to disk.
 identity=$(age-keygen 2>/dev/null)
 recipient=$(printf '%s\n' "$identity" | age-keygen -y)
-podman exec lab-ca tar cf - -C /run/lab ca.pem agent.pem agent.key server.pem server.key responder.pem responder.key reader.pw seal.pem seal.key hoike.toml ds.pw admin.pw client.pw nss.pw |
+podman exec lab-ca tar cf - -C /run/lab ca.pem agent.pem agent.key server.pem server.key responder.pem responder.key reader.pw seal.pem seal.key hoike.toml ds.pw admin.pw client.pw nss.pw auditor.token |
   age -r "$recipient" -o .state/restart.age
 trap 'unlink .state/restart.age' EXIT
 else
   send_files ocsp ca.pem responder.pem responder.key seal.pem seal.key reader.pw hoike.toml
   send_files est ca.pem agent.pem agent.key server.pem server.key
+  auditor_token est
   for role in ocsp est; do
     podman exec "lab-$role" bash /opt/scripts/app-tokens.sh "$role"
     snapshot "$role"

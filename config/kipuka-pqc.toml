@@ -44,7 +44,9 @@ serverkeygen = false
 [otp]
 enabled = false
 [admin]
-enabled = false
+enabled = true
+auth_method = "bearer"
+auditor_bearer_token = "file:/run/lab/auditor.token"
 [audit]
 enabled = true
 log_to_db = true

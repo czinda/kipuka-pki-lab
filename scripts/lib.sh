@@ -22,11 +22,18 @@ seal() {
     age -r "${AGE_RECIPIENT:?Set AGE_RECIPIENT to your age public recipient}" -o .state/staged.age
   mv .state/staged.age .state/material.age
 }
+# The EST server's read-only admin credential, made in the container that
+# holds it and kept on tmpfs. The plain stack seals it in material.age; an HSM
+# stack seals it in the EST server's vault.
+auditor_token() {
+  podman exec "lab-$1" bash -ec 'umask 077; cd /run/lab
+    [[ -s auditor.token ]] || openssl rand -hex 32 >auditor.token'
+}
 apps() {
   send_files ocsp ca.pem responder.pem responder.key seal.pem seal.key reader.pw hoike.toml
   podman exec lab-ocsp touch /var/lib/.configured /run/lab/.ready
   health ocsp
-  send_files est ca.pem agent.pem agent.key server.pem server.key
+  send_files est ca.pem agent.pem agent.key server.pem server.key auditor.token
   podman exec lab-est touch /var/lib/.configured /run/lab/.ready
   health est
 }

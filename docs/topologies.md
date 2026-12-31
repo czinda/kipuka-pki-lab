@@ -77,6 +77,28 @@ state directory are encrypted to it. A later `up` or `start` reads the matching
 private key from 1Password (`AGE_OP_REF`), or from standard input with
 `start --identity-stdin`.
 
+## EST admin API
+
+Each EST server serves kipuka's admin API under `/admin` on its EST port, for
+a monitoring client. It accepts one credential, a read-only auditor bearer
+token; there is no operator token, so nothing can be changed through it.
+
+```bash
+./lab --kryoptic auditor-token    # print the stack's auditor token
+./lab --kryoptic auditor-enable   # once, on an HSM stack provisioned before this
+```
+
+The token is made at provisioning and lives on tmpfs in the EST container
+(`/run/lab/auditor.token`). The plain stack keeps it in `material.age`; an HSM
+stack keeps it in the EST server's sealed vault. `auditor-token` writes it to
+standard output and nowhere else. `test` checks that the API answers 401
+without the token and 200 with it.
+
+`auditor-enable` restarts the EST server with the PIN already on its tmpfs,
+so it needs no age identity. `/admin/health` reports the server as unhealthy
+because kipuka counts its local CA, which has no signing key here: Dogtag
+signs.
+
 ## How the variants are produced
 
 The scripts in `scripts/` and `lab` are written for the plain stack.
