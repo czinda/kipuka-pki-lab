@@ -45,7 +45,7 @@ debugging.
 
 | Path | Purpose |
 |------|---------|
-| `lab` | Entry point: `build`, `up`, `start`, `stop`, `status`, `keygen`, `enroll`, `revocation`, `pqc`, `tokens`, `test`, `logs` |
+| `lab` | Entry point: `build`, `up`, `start`, `stop`, `status`, `keygen`, `enroll`, `revocation`, `pqc`, `tokens`, `auditor-enable`, `auditor-token`, `test`, `logs` |
 | `scripts/` | Provisioning and check scripts, written for the plain stack |
 | `scripts/render.py` | Renders the HSM variants into `.build/kryoptic`, `.build/nethsm` and their `-pqc` forms |
 | `config/` | kipuka and hoike configuration |

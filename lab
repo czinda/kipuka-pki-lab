@@ -165,7 +165,10 @@ provision() {
   podman cp config/hoike.toml lab-ca:/run/hoike.toml
   for role in est ocsp ds; do podman cp .state/ca.pem "lab-$role:/opt/lab-ca.pem"; done
   podman exec lab-ca bash /opt/scripts/material.sh
-  if [[ $LAB_HSM == 0 ]]; then seal ca.pem agent.pem agent.key server.pem server.key responder.pem responder.key reader.pw seal.pem seal.key hoike.toml ds.pw admin.pw client.pw nss.pw; fi
+  if [[ $LAB_HSM == 0 ]]; then
+    auditor_token ca
+    seal ca.pem agent.pem agent.key server.pem server.key responder.pem responder.key reader.pw seal.pem seal.key hoike.toml ds.pw admin.pw client.pw nss.pw auditor.token
+  fi
   send_files ds ca.pem ds.pw client.pw ds.p12
   (source scripts/finalize.sh)
 }
@@ -187,6 +190,37 @@ status() {
       curl --noproxy '*' --cacert .state/ca.pem --max-time 10 -fsS -o /dev/null -w "HTTPS %{http_code} $target\n" "https://$target"
     fi
   done
+}
+# The EST admin API answers a read-only auditor token and nothing else.
+admin_check() {
+  podman exec lab-est bash -ec '
+    ask() { curl --noproxy "*" --cacert /opt/lab-ca.pem --max-time 10 -s -o /dev/null -w "%{http_code}" "$@" https://est.kipuka.localhost:9443/admin/cas; }
+    [[ -s /run/lab/auditor.token ]] || { echo "No auditor token on this stack: run auditor-enable" >&2; exit 1; }
+    [[ $(ask) == 401 ]] || { echo "The EST admin API answered without a token" >&2; exit 1; }
+    code=$(printf "Authorization: Bearer %s\n" "$(cat /run/lab/auditor.token)" | ask -H @-)
+    [[ $code == 200 ]] || { echo "The EST admin API answered HTTP $code to the auditor token" >&2; exit 1; }'
+  echo "Verified the EST admin API: 401 without a token, 200 with the auditor token"
+}
+# Switch the admin API on for an HSM stack provisioned before it was part of
+# the lab. The EST server restarts with the PIN its own tmpfs already holds,
+# so no age identity is needed; nothing else on the stack is touched.
+auditor_enable() {
+  [[ $LAB_HSM == 1 ]] || { echo "auditor-enable is for HSM stacks; provision the plain stack again instead" >&2; exit 64; }
+  podman exec lab-est test -e /run/token/unlocked || { echo "lab-est is not running and unlocked: start the stack first" >&2; exit 1; }
+  auditor_token est
+  podman exec lab-est bash -ec '
+    sed -i "/^\[admin\]$/,/^\[audit\]$/ s|^enabled = false$|enabled = true\nauth_method = \"bearer\"\nauditor_bearer_token = \"file:/run/lab/auditor.token\"|" /etc/kipuka.toml
+    grep -q "^auditor_bearer_token = \"file:/run/lab/auditor.token\"$" /etc/kipuka.toml'
+  snapshot est
+  local pin
+  pin=$(podman exec lab-est cat /run/token/pin)
+  podman stop -t 20 lab-est >/dev/null
+  podman start lab-est >/dev/null
+  # token.sh reads "PIN SO-PIN" and uses only the PIN to open.
+  printf '%s %s\n' "$pin" "$pin" | podman exec -i lab-est bash /opt/scripts/token.sh est open
+  unset pin
+  health est
+  admin_check
 }
 start() {
   if [[ $LAB_HSM_SHARED == 1 ]] && ! podman healthcheck run lab-hsm >/dev/null 2>&1; then
@@ -235,6 +269,10 @@ case "${1:-status}" in
   revocation)
     if [[ $LAB_PQC == 1 ]]; then bash scripts/enroll.sh revocation
     else podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py; fi ;;
+  auditor-enable) auditor_enable ;;
+  auditor-token)
+    # The token itself, on standard output, for a monitoring client.
+    podman exec lab-est cat /run/lab/auditor.token ;;
   tokens)
     [[ $LAB_HSM == 1 ]] || { echo "Use ./lab --kryoptic tokens or ./lab --nethsm tokens" >&2; exit 64; }
     for role in ds ca kra est ocsp; do
@@ -247,9 +285,11 @@ case "${1:-status}" in
       bash scripts/enroll.sh
       bash scripts/enroll.sh revocation
       bash scripts/pqc.sh
+      admin_check
     else
       bash scripts/keygen.sh; podman exec -i -w /run/lab lab-ca python3 - <scripts/revocation.py
+      admin_check
     fi ;;
   logs) case "${2:-}" in ds|ca|kra|est|ocsp|hsm) podman logs --tail 80 "lab-$2" ;; *) exit 64 ;; esac ;;
-  *) echo "Usage: ./lab [--kryoptic|--nethsm] [--pqc|--rsa BITS] {build|up|start|stop|status|keygen|enroll|revocation|pqc|test|tokens|logs ROLE}" >&2; exit 64 ;;
+  *) echo "Usage: ./lab [--kryoptic|--nethsm] [--pqc|--rsa BITS] {build|up|start|stop|status|keygen|enroll|revocation|pqc|test|tokens|auditor-enable|auditor-token|logs ROLE}" >&2; exit 64 ;;
 esac

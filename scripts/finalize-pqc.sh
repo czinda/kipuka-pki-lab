@@ -49,6 +49,7 @@ if [[ -x .build/kipuka-pqc && -x .build/hoike-pqc ]]; then
   podman exec lab-est bash -ec 'cd /run/lab; mv tls-server.pem server.pem; mv dogtag-agent.pem agent.pem
     sed -i "s|{module}|${LAB_PKCS11_MODULE:-/usr/lib64/pkcs11/libkryoptic_pkcs11.so}|" /etc/kipuka.toml
     ! grep -q "{module}" /etc/kipuka.toml'
+  auditor_token est
   snapshot est
 fi
 # The CA and KRA move to LDAPS; seal that before they stop.
